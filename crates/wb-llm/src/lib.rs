@@ -235,6 +235,16 @@ impl LocalModel {
             projected_load <= options.memory_budget_bytes,
             "model plus estimated KV cache would exceed the configured memory budget; choose a smaller model, shorter context, or larger budget"
         );
+        let available_after_model_load = available_system_memory_bytes()?;
+        let kv_and_runtime_bytes = memory_estimate
+            .kv_cache_bytes
+            .saturating_add(memory_estimate.runtime_reserve_bytes);
+        ensure!(
+            kv_and_runtime_bytes <= available_after_model_load,
+            "estimated KV cache and runtime reserve need {:.2} GiB, but only {:.2} GiB is currently available",
+            bytes_to_gib(kv_and_runtime_bytes),
+            bytes_to_gib(available_after_model_load)
+        );
 
         let context_params = LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(options.context_tokens))
