@@ -47,9 +47,8 @@ impl RuntimeOptions {
             "context window must be auto (0) or between 128 and i32::MAX tokens"
         );
         ensure!(
-            self.memory_budget_bytes == 0
-                || (512 * MIB..=1024 * 1024 * MIB).contains(&self.memory_budget_bytes),
-            "memory budget must be auto (0) or between 512 MiB and 1 TiB"
+            self.memory_budget_bytes == 0 || self.memory_budget_bytes >= 512 * MIB,
+            "memory budget must be auto (0) or at least 512 MiB"
         );
 
         let available_threads = std::thread::available_parallelism()
@@ -191,9 +190,8 @@ impl LocalModel {
                 available_ram > SYSTEM_HEADROOM_BYTES,
                 "less than 1 GiB of system/container RAM is available; free memory before loading a local model"
             );
-            options.memory_budget_bytes = baseline_rss
-                .saturating_add(available_ram - SYSTEM_HEADROOM_BYTES)
-                .min(1024 * 1024 * MIB);
+            options.memory_budget_bytes =
+                baseline_rss.saturating_add(available_ram - SYSTEM_HEADROOM_BYTES);
             info!(
                 auto_budget_bytes = options.memory_budget_bytes,
                 available_ram_bytes = available_ram,
@@ -233,8 +231,8 @@ impl LocalModel {
 
         let trained_context_tokens = model.n_ctx_train();
         ensure!(
-            trained_context_tokens >= 128,
-            "model reports an invalid training context limit ({trained_context_tokens} tokens)"
+            (128..=i32::MAX as u32).contains(&trained_context_tokens),
+            "model training context ({trained_context_tokens} tokens) is outside supported llama.cpp position limits"
         );
         if options.context_tokens == 0 {
             options.context_tokens = trained_context_tokens;
