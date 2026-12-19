@@ -24,17 +24,19 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
+      - name: Install native GGUF build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang libclang-dev cmake ninja-build libomp-dev
+
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
 
       - name: Resolve and verify dependency lockfile
-        shell: bash
         run: |
-          if [[ ! -f Cargo.lock ]]; then
-            cargo generate-lockfile
-          fi
+          cargo generate-lockfile
           cargo metadata --locked --format-version 1 --no-deps >/dev/null
 
       - name: Check formatting
@@ -50,6 +52,7 @@ jobs:
         shell: bash
         run: |
           cargo run --locked -p wb-cli -- --help
+          cargo run --locked -p wb-cli -- run --help
           cargo run --locked -p wb-cli -- doctor --json
           temp_config="$(mktemp -d)/wb.toml"
           cargo run --locked -p wb-cli -- --config "$temp_config" config init

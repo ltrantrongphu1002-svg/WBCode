@@ -10,3 +10,10 @@ publish = false
 
 [lints]
 workspace = true
+
+[dependencies]
+anyhow.workspace = true
+encoding_rs.workspace = true
+llama-cpp-4.workspace = true
+sysinfo.workspace = true
+tracing.workspace = true

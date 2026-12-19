@@ -2,17 +2,20 @@
 
 #![forbid(unsafe_code)]
 
+use std::io::Write;
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{ArgAction, Parser, Subcommand};
 use serde::Serialize;
 use sysinfo::System;
 use tracing::{debug, info, warn};
 use tracing_subscriber::EnvFilter;
 use wb_core::config::{AppConfig, LoadedConfig, ResourceProfile, load_config};
+use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
 
 const GIB: u64 = 1024 * 1024 * 1024;
+const MIB: u64 = 1024 * 1024;
 const MIN_BALANCED_MEMORY: u64 = 3 * GIB;
 const MIN_POWER_AVAILABLE_MEMORY: u64 = 4 * GIB;
 
@@ -44,6 +47,48 @@ enum Commands {
         /// Print the report as JSON for scripts.
         #[arg(long)]
         json: bool,
+    },
+    /// Run a local GGUF model on CPU and stream its answer.
+    Run {
+        /// Path to a GGUF model file.
+        #[arg(long, value_name = "FILE")]
+        model: PathBuf,
+
+        /// Prompt sent to the model.
+        #[arg(long)]
+        prompt: String,
+
+        /// Context window in tokens.
+        #[arg(long, default_value_t = 2048)]
+        context_tokens: u32,
+
+        /// Maximum new tokens to generate.
+        #[arg(long, default_value_t = 128)]
+        max_tokens: u32,
+
+        /// Cooperative process memory budget in MiB.
+        #[arg(long, default_value_t = 3072)]
+        memory_budget_mib: u64,
+
+        /// CPU threads. Zero selects available parallelism.
+        #[arg(long, default_value_t = 0)]
+        threads: u32,
+
+        /// Sampling temperature. Set to zero for greedy decoding.
+        #[arg(long, default_value_t = 0.7)]
+        temperature: f32,
+
+        /// Top-k sampling limit.
+        #[arg(long, default_value_t = 40)]
+        top_k: i32,
+
+        /// Nucleus sampling probability.
+        #[arg(long, default_value_t = 0.95)]
+        top_p: f32,
+
+        /// Sampling seed.
+        #[arg(long, default_value_t = 42)]
+        seed: u32,
     },
     /// Read or create the WB Code configuration.
     Config {
@@ -117,6 +162,35 @@ fn run() -> Result<()> {
 
     match cli.command {
         Commands::Doctor { json } => run_doctor(&loaded, json),
+        Commands::Run {
+            model,
+            prompt,
+            context_tokens,
+            max_tokens,
+            memory_budget_mib,
+            threads,
+            temperature,
+            top_k,
+            top_p,
+            seed,
+        } => run_inference(
+            model,
+            prompt,
+            RuntimeOptions {
+                context_tokens,
+                threads,
+                memory_budget_bytes: memory_budget_mib
+                    .checked_mul(MIB)
+                    .context("memory budget in MiB is too large")?,
+            },
+            GenerationOptions {
+                max_tokens,
+                temperature,
+                top_k,
+                top_p,
+                seed,
+            },
+        ),
         Commands::Config { action } => match action {
             ConfigAction::Show => show_config(&loaded),
             ConfigAction::Init { force } => {
@@ -127,6 +201,47 @@ fn run() -> Result<()> {
             }
         },
     }
+}
+
+fn run_inference(
+    model_path: PathBuf,
+    prompt: String,
+    runtime_options: RuntimeOptions,
+    generation_options: GenerationOptions,
+) -> Result<()> {
+    eprintln!("Đang nạp mô hình GGUF trên CPU: {}", model_path.display());
+    let mut model = LocalModel::load(&model_path, runtime_options)?;
+    let info = model.info();
+
+    eprintln!(
+        "Mô hình: {} tham số | {} layers | {} KV heads | KV cache dự kiến: {:.2} MiB",
+        info.parameters,
+        info.layers,
+        info.kv_heads,
+        info.kv_cache_bytes as f64 / MIB as f64
+    );
+    eprintln!("WB Code đang tạo câu trả lời...
+");
+
+    let stdout = std::io::stdout();
+    let mut output = stdout.lock();
+    let stats = model.generate(&prompt, generation_options, |chunk| {
+        output.write_all(chunk.as_bytes())?;
+        output.flush()?;
+        Ok(())
+    })?;
+    writeln!(output)?;
+
+    eprintln!(
+        "
+
+{} tokens | {:.2} tokens/s | {:.2}s | peak RSS {:.2} GiB",
+        stats.generated_tokens,
+        stats.tokens_per_second,
+        stats.elapsed.as_secs_f64(),
+        stats.peak_process_rss_bytes as f64 / GIB as f64
+    );
+    Ok(())
 }
 
 fn init_logging(configured_level: &str, verbosity: u8) -> Result<()> {
@@ -201,7 +316,7 @@ fn run_doctor(loaded: &LoadedConfig, json: bool) -> Result<()> {
         active_profile: loaded.config.profile,
         suggested_profile,
         suggestion_reason: "Heuristic dựa trên RAM phát hiện được; chưa được xác nhận bằng benchmark model.",
-        inference_runtime: "Chưa triển khai — sẽ được thực hiện ở Giai đoạn 2.",
+        inference_runtime: "GGUF CPU runtime đã tích hợp; chạy wb run --help để xem cách sử dụng.",
         status,
     };
 
@@ -346,6 +461,24 @@ mod tests {
                 action: ConfigAction::Init { force: true }
             }
         ));
+    }
+
+    #[test]
+    fn parses_cpu_run_command() {
+        let cli = Cli::try_parse_from([
+            "wb",
+            "run",
+            "--model",
+            "model.gguf",
+            "--prompt",
+            "hello",
+            "--max-tokens",
+            "64",
+            "--threads",
+            "2",
+        ])
+        .expect("run command should parse");
+        assert!(matches!(cli.command, Commands::Run { max_tokens: 64, threads: 2, .. }));
     }
 
     #[test]
