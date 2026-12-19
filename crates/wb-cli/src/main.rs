@@ -10,7 +10,6 @@ use serde::Serialize;
 use sysinfo::System;
 use tracing::{debug, info, warn};
 use tracing_subscriber::EnvFilter;
-use tracing_subscriber::util::SubscriberInitExt;
 use wb_core::config::{AppConfig, LoadedConfig, ResourceProfile, load_config};
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -144,7 +143,7 @@ fn init_logging(configured_level: &str, verbosity: u8) -> Result<()> {
         .with_env_filter(filter)
         .with_target(false)
         .try_init()
-        .context("failed to initialize the global tracing subscriber")?;
+        .map_err(|error| anyhow::anyhow!("failed to initialize the global tracing subscriber: {error}"))?;
 
     Ok(())
 }
@@ -188,7 +187,7 @@ fn run_doctor(loaded: &LoadedConfig, json: bool) -> Result<()> {
     let report = DoctorReport {
         application: "WB Code",
         version: env!("CARGO_PKG_VERSION"),
-        operating_system: System::name().unwrap_or_else(|| std::env::consts::OS.to_owned()),
+        operating_system: System::name().unwrap_or_else(|_| std::env::consts::OS.to_owned()),
         architecture: std::env::consts::ARCH,
         logical_cpu_count,
         memory,
