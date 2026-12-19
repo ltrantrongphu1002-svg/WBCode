@@ -39,9 +39,9 @@
 - an estimated F16 KV cache based on transformer layer count, embedding width, attention heads, KV heads, and context length;
 - a runtime reserve of at least 384 MiB or 20% of the estimated KV cache.
 
-The runtime also compares the model file and reserve against currently available system memory, respecting a detected Linux cgroup limit. After model and context creation it samples process RSS; during generation it samples RSS every eight tokens and stops if a sample exceeds the configured budget.
+The runtime also compares the model file and reserve against currently available system memory, respecting a detected Linux cgroup limit. In automatic mode, context length comes from the GGUF model's `n_ctx_train` metadata, generation uses all remaining context tokens until EOS/context end, and the cooperative memory budget uses available RAM minus 1 GiB of system headroom. A caller may override these values. Context beyond the training length is accepted only as an explicit override and emits a warning because usable quality/stability depends on model RoPE/scaling support. During generation it samples RSS every eight tokens and stops if a sample exceeds the configured budget.
 
-**Limitations:** This is a cooperative guard, not an OS-enforced hard cap. Native allocations may spike between samples, memory mapping affects resident pages, and recurrent or non-standard model architectures may not follow the standard F16 KV-cache formula. The estimate is deliberately conservative and must not be represented as a measured guarantee. The exact model/context/hardware combination still requires runtime testing.
+**Limitations:** This is a cooperative guard, not an OS-enforced hard cap. Native allocations may spike between samples, memory mapping affects resident pages, and recurrent or non-standard model architectures may not follow the standard F16 KV-cache formula. The estimate is deliberately conservative and must not be represented as a measured guarantee. The exact model/context/hardware combination still requires runtime testing. The automatic policy is intended for a single local user; it is not a multi-tenant quota or isolation mechanism.
 
 ## 4. Model distribution and tests
 

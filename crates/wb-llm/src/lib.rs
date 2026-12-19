@@ -33,9 +33,9 @@ pub struct RuntimeOptions {
 impl Default for RuntimeOptions {
     fn default() -> Self {
         Self {
-            context_tokens: 2048,
+            context_tokens: 0,
             threads: 0,
-            memory_budget_bytes: 3072 * MIB,
+            memory_budget_bytes: 0,
         }
     }
 }
@@ -43,12 +43,13 @@ impl Default for RuntimeOptions {
 impl RuntimeOptions {
     fn validate(&self) -> Result<u32> {
         ensure!(
-            (128..=131_072).contains(&self.context_tokens),
-            "context window must be between 128 and 131072 tokens"
+            self.context_tokens == 0 || (128..=i32::MAX as u32).contains(&self.context_tokens),
+            "context window must be auto (0) or between 128 and i32::MAX tokens"
         );
         ensure!(
-            (512 * MIB..=1024 * 1024 * MIB).contains(&self.memory_budget_bytes),
-            "memory budget must be between 512 MiB and 1 TiB"
+            self.memory_budget_bytes == 0
+                || (512 * MIB..=1024 * 1024 * MIB).contains(&self.memory_budget_bytes),
+            "memory budget must be auto (0) or between 512 MiB and 1 TiB"
         );
 
         let available_threads = std::thread::available_parallelism()
@@ -83,7 +84,7 @@ pub struct GenerationOptions {
 impl Default for GenerationOptions {
     fn default() -> Self {
         Self {
-            max_tokens: 128,
+            max_tokens: 0,
             temperature: 0.7,
             top_k: 40,
             top_p: 0.95,
@@ -94,7 +95,7 @@ impl Default for GenerationOptions {
 
 impl GenerationOptions {
     fn validate(&self) -> Result<()> {
-        ensure!(self.max_tokens > 0, "max_tokens must be greater than zero");
+        // Zero means use all remaining tokens in the configured context.
         ensure!(
             self.temperature.is_finite() && (0.0..=5.0).contains(&self.temperature),
             "temperature must be between 0 and 5"
@@ -141,6 +142,10 @@ pub struct ModelInfo {
     pub kv_cache_bytes: u64,
     /// Estimated runtime/scratch reserve.
     pub runtime_reserve_bytes: u64,
+    /// Model's training context limit read from GGUF metadata.
+    pub trained_context_tokens: u32,
+    /// Effective context window selected for this runtime.
+    pub context_tokens: u32,
     /// Configured cooperative process budget.
     pub memory_budget_bytes: u64,
     /// Process RSS immediately after loading the model, before context allocation.
@@ -170,6 +175,7 @@ impl LocalModel {
     /// estimate and RSS samples. It is not an OS-enforced hard memory limit.
     pub fn load(path: impl AsRef<Path>, options: RuntimeOptions) -> Result<Self> {
         let path = path.as_ref();
+        let mut options = options;
         let threads = options.validate()?;
         let file_metadata = std::fs::metadata(path)
             .with_context(|| format!("cannot read model file {}", path.display()))?;
@@ -179,6 +185,21 @@ impl LocalModel {
         let backend = LlamaBackend::init().context("failed to initialize llama.cpp CPU backend")?;
         let baseline_rss = current_process_rss_bytes()?;
         let available_ram = available_system_memory_bytes()?;
+        if options.memory_budget_bytes == 0 {
+            const SYSTEM_HEADROOM_BYTES: u64 = 1024 * MIB;
+            ensure!(
+                available_ram > SYSTEM_HEADROOM_BYTES,
+                "less than 1 GiB of system/container RAM is available; free memory before loading a local model"
+            );
+            options.memory_budget_bytes = baseline_rss
+                .saturating_add(available_ram - SYSTEM_HEADROOM_BYTES)
+                .min(1024 * 1024 * MIB);
+            info!(
+                auto_budget_bytes = options.memory_budget_bytes,
+                available_ram_bytes = available_ram,
+                "automatically sized the cooperative memory budget while preserving 1 GiB of system headroom"
+            );
+        }
 
         let minimum_preflight = baseline_rss
             .saturating_add(file_metadata.len())
@@ -209,6 +230,26 @@ impl LocalModel {
 
         let model = LlamaModel::load_from_file(&backend, path, &model_params)
             .with_context(|| format!("failed to load GGUF model {}", path.display()))?;
+
+        let trained_context_tokens = model.n_ctx_train();
+        ensure!(
+            trained_context_tokens >= 128,
+            "model reports an invalid training context limit ({trained_context_tokens} tokens)"
+        );
+        if options.context_tokens == 0 {
+            options.context_tokens = trained_context_tokens;
+        }
+        ensure!(
+            options.context_tokens >= 128,
+            "effective context window is below the minimum of 128 tokens"
+        );
+        if options.context_tokens > trained_context_tokens {
+            warn!(
+                requested_context = options.context_tokens,
+                trained_context = trained_context_tokens,
+                "context exceeds model training length; usable quality and stability depend on the model's RoPE/scaling configuration"
+            );
+        }
 
         let kv_heads = if model.n_head_kv() > 0 {
             model.n_head_kv()
@@ -280,6 +321,8 @@ impl LocalModel {
             } else {
                 self.model.n_head()
             },
+            trained_context_tokens: self.model.n_ctx_train(),
+            context_tokens: self.options.context_tokens,
             weight_bytes: self.memory_estimate.weight_bytes,
             kv_cache_bytes: self.memory_estimate.kv_cache_bytes,
             runtime_reserve_bytes: self.memory_estimate.runtime_reserve_bytes,
@@ -313,7 +356,11 @@ impl LocalModel {
         );
 
         let completion_capacity = self.options.context_tokens as usize - tokens.len();
-        let effective_max_tokens = generation.max_tokens.min(completion_capacity as u32);
+        let effective_max_tokens = if generation.max_tokens == 0 {
+            completion_capacity as u32
+        } else {
+            generation.max_tokens.min(completion_capacity as u32)
+        };
         ensure!(
             effective_max_tokens > 0,
             "no context space remains for completion"
@@ -352,6 +399,11 @@ impl LocalModel {
                 .decode(&mut batch)
                 .context("llama.cpp failed while evaluating the prompt")?;
         }
+        let prefill_rss = current_process_rss_bytes()?;
+        ensure!(
+            prefill_rss <= self.options.memory_budget_bytes,
+            "process RSS exceeded the configured cooperative memory budget during prompt prefill"
+        );
 
         let sampler = if generation.temperature == 0.0 {
             LlamaSampler::greedy()
@@ -459,17 +511,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn runtime_options_resolve_auto_threads_and_reject_tiny_context() {
+    fn runtime_options_default_to_auto_context_and_auto_memory() {
         let defaults = RuntimeOptions::default();
+        assert_eq!(defaults.context_tokens, 0);
+        assert_eq!(defaults.memory_budget_bytes, 0);
         assert!(
             defaults
                 .validate()
                 .expect("default options should validate")
                 > 0
         );
+    }
 
-        let mut invalid = defaults;
-        invalid.context_tokens = 32;
+    #[test]
+    fn runtime_options_reject_contexts_below_the_minimum() {
+        let invalid = RuntimeOptions {
+            context_tokens: 32,
+            ..RuntimeOptions::default()
+        };
         assert!(invalid.validate().is_err());
     }
 
@@ -486,6 +545,13 @@ mod tests {
             ..GenerationOptions::default()
         };
         assert!(invalid_top_p.validate().is_err());
+    }
+
+    #[test]
+    fn zero_max_tokens_is_valid_for_fill_context_generation() {
+        let options = GenerationOptions::default();
+        assert_eq!(options.max_tokens, 0);
+        assert!(options.validate().is_ok());
     }
 
     #[test]

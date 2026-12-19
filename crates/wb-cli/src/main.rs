@@ -58,16 +58,16 @@ enum Commands {
         #[arg(long)]
         prompt: String,
 
-        /// Context window in tokens.
-        #[arg(long, default_value_t = 2048)]
+        /// Context window in tokens. Zero uses the GGUF model's full training context.
+        #[arg(long, default_value_t = 0)]
         context_tokens: u32,
 
-        /// Maximum new tokens to generate.
-        #[arg(long, default_value_t = 128)]
+        /// Maximum new tokens. Zero fills the remaining context (until EOS or context end).
+        #[arg(long, default_value_t = 0)]
         max_tokens: u32,
 
-        /// Cooperative process memory budget in MiB.
-        #[arg(long, default_value_t = 3072)]
+        /// Cooperative process memory budget in MiB. Zero uses available RAM minus 1 GiB.
+        #[arg(long, default_value_t = 0)]
         memory_budget_mib: u64,
 
         /// CPU threads. Zero selects available parallelism.
@@ -214,13 +214,27 @@ fn run_inference(
     let info = model.info();
 
     eprintln!(
-        "Mô hình: {} tham số | {} layers | {} KV heads | KV cache dự kiến: {:.2} MiB",
-        info.parameters,
-        info.layers,
-        info.kv_heads,
-        info.kv_cache_bytes as f64 / MIB as f64
+        "Mô hình: {} tham số | {} layers | {} KV heads",
+        info.parameters, info.layers, info.kv_heads
     );
-    eprintln!("\nWB Code đang tạo câu trả lời...");
+    eprintln!(
+        "Context: {} tokens (model training limit: {}) | KV cache dự kiến: {:.2} GiB",
+        info.context_tokens,
+        info.trained_context_tokens,
+        info.kv_cache_bytes as f64 / GIB as f64
+    );
+    eprintln!(
+        "Memory budget: {:.2} GiB (cooperative, retains 1 GiB system headroom in auto mode)",
+        info.memory_budget_bytes as f64 / GIB as f64
+    );
+    eprintln!(
+        "WB Code đang tạo câu trả lời... (max tokens: {})",
+        if generation_options.max_tokens == 0 {
+            "all remaining context".to_owned()
+        } else {
+            generation_options.max_tokens.to_string()
+        }
+    );
 
     let stdout = std::io::stdout();
     let mut output = stdout.lock();
@@ -315,7 +329,7 @@ fn run_doctor(loaded: &LoadedConfig, json: bool) -> Result<()> {
         active_profile: loaded.config.profile,
         suggested_profile,
         suggestion_reason: "Heuristic dựa trên RAM phát hiện được; chưa được xác nhận bằng benchmark model.",
-        inference_runtime: "GGUF CPU runtime đã tích hợp; chạy wb run --help để xem cách sử dụng.",
+        inference_runtime: "GGUF CPU runtime đã tích hợp; mặc định tự dùng context theo model và RAM khả dụng.",
         status,
     };
 
@@ -463,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_cpu_run_command() {
+    fn parses_cpu_run_command_with_auto_resource_defaults() {
         let cli = Cli::try_parse_from([
             "wb",
             "run",
@@ -471,17 +485,33 @@ mod tests {
             "model.gguf",
             "--prompt",
             "hello",
-            "--max-tokens",
-            "64",
-            "--threads",
-            "2",
         ])
         .expect("run command should parse");
         assert!(matches!(
             cli.command,
             Commands::Run {
-                max_tokens: 64,
-                threads: 2,
+                context_tokens: 0,
+                max_tokens: 0,
+                memory_budget_mib: 0,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn parses_explicit_large_context_and_generation_limits() {
+        let cli = Cli::try_parse_from([
+            "wb", "run", "--model", "model.gguf", "--prompt", "hello",
+            "--context-tokens", "131072", "--max-tokens", "32768",
+            "--memory-budget-mib", "24576",
+        ])
+        .expect("large explicit resource settings should parse");
+        assert!(matches!(
+            cli.command,
+            Commands::Run {
+                context_tokens: 131072,
+                max_tokens: 32768,
+                memory_budget_mib: 24576,
                 ..
             }
         ));

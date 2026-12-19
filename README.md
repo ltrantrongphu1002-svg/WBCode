@@ -2,11 +2,11 @@
 
 **Author: WhiteBlack** · **License: MIT** · **Status: Phase 2 — CPU GGUF runtime**
 
-WB Code is a local-first AI coding agent project written in Rust. Its design target is a small, resource-aware coding assistant, with an initial application memory budget of 3–4 GiB. That target is an engineering constraint, not a measured result: local model inference and memory governance are not implemented yet.
+WB Code is a private, local-first AI coding agent project written in Rust. The current runtime is designed for one local user and prioritizes using the available machine resources rather than enforcing a small shared-service quota. The actual model context and memory needs are detected at load time; they depend on the GGUF model and the host/container limits.
 
 Ngôn ngữ mặc định của tài liệu và CLI là tiếng Việt; cấu hình và tài liệu cũng hỗ trợ English.
 
-## Phase 1 scope
+## Current runtime scope
 
 The foundation and first local inference slice provide a Cargo workspace, validated configuration, structured logging, diagnostics, and a CPU GGUF runtime:
 
@@ -46,12 +46,17 @@ Run a local GGUF model on CPU (download model weights separately and review thei
 cargo run --release -p wb-cli -- run \\
   --model ./models/your-model.gguf \\
   --prompt "Explain this Rust function and suggest improvements." \\
-  --context-tokens 2048 \\
-  --max-tokens 256 \\
-  --memory-budget-mib 3072
+  --context-tokens 0 \\
+  --max-tokens 0 \\
+  --memory-budget-mib 0
 ```
 
-The runtime streams decoded UTF-8 chunks to stdout and prints token/RSS metrics to stderr. No weights are bundled or fetched automatically: provide a GGUF file that you are licensed to use.
+The runtime streams decoded UTF-8 chunks to stdout and prints context/RAM/token metrics to stderr. A zero setting means automatic maximum for the selected model and machine:
+- `--context-tokens 0`: use the context length recorded in the GGUF model's training metadata.
+- `--max-tokens 0`: generate until the model emits EOS or the remaining context is exhausted.
+- `--memory-budget-mib 0`: use currently available system/container memory while keeping 1 GiB of headroom for the OS and other processes.
+
+You can set explicit values larger than the training context only when the model's RoPE/scaling configuration supports it; output quality and stability beyond the trained length are model-dependent. The runtime checks a KV-cache estimate and samples process RSS, but the guard is cooperative rather than an OS hard limit. No weights are bundled or fetched automatically: provide a GGUF file that you are licensed to use.
 
 Build the executable:
 
@@ -95,7 +100,7 @@ Configuration lookup order is: explicit `--config` path, `./wb.toml`, the operat
 
 `wb doctor` reads RAM information through `sysinfo`. On Linux it also considers the root cgroup memory limit when available, so a container limit is not hidden by a larger host total.
 
-The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds a preflight estimate based on GGUF file size, model dimensions, an estimated F16 KV cache, a native-runtime reserve, and current process/system memory. It samples process RSS during generation and stops after a sample exceeds the configured budget. This is a **cooperative guard, not an operating-system hard cap**: native allocation spikes can happen between samples, memory mapping changes residency, and non-standard model architectures may differ from the estimate.
+The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds a preflight estimate based on GGUF file size, model dimensions, an estimated F16 KV cache, a native-runtime reserve, and current process/system memory. In auto mode it chooses the model's trained context length and uses currently available RAM minus 1 GiB of system headroom. It samples process RSS during generation and stops after a sample exceeds the configured budget. This is a **cooperative guard, not an operating-system hard cap**: native allocation spikes can happen between samples, memory mapping changes residency, and non-standard model architectures may differ from the estimate.
 
 ## Workspace layout
 
@@ -135,11 +140,11 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 ## Current limitations
 
 - Inference is CPU-only in this phase; CUDA, Metal, Vulkan and RPC backends are not enabled.
-- The memory guard is cooperative and does not enforce a hard RSS ceiling.
+- The memory guard is cooperative and does not enforce a hard RSS ceiling. Auto mode reserves 1 GiB for the OS, but actual native allocations can still spike between RSS samples.
 - No model is bundled or downloaded automatically; users supply a licensed GGUF file.
 - No official cross-platform native inference build has been validated on Windows/macOS yet.
 - No agent tool execution, sandbox, index/RAG, MCP, or browser integration exists yet.
 - No GUI/TUI is shipped in this phase.
 - Linux CI is not a substitute for Windows/macOS build tests.
 
-Do not interpret the memory estimate as a guarantee that every GGUF model will fit. Test the exact model, context size and target machine before relying on its resource profile.
+Do not interpret the memory estimate as a guarantee that every GGUF model will fit. Test the exact model, context size and target machine before relying on its resource profile. Context beyond the model's trained length requires suitable RoPE/scaling support and may reduce output quality.
