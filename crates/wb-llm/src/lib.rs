@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use llama_cpp_4::prelude::*;
 use memory::{
-    MemoryEstimate, ModelShape, MIN_RUNTIME_RESERVE_BYTES, available_system_memory_bytes,
+    MIN_RUNTIME_RESERVE_BYTES, MemoryEstimate, ModelShape, available_system_memory_bytes,
     current_process_rss_bytes, estimate_memory,
 };
 use std::num::NonZeroU32;
@@ -189,7 +189,10 @@ impl LocalModel {
             bytes_to_gib(options.memory_budget_bytes)
         );
         ensure!(
-            file_metadata.len().saturating_add(MIN_RUNTIME_RESERVE_BYTES) <= available_ram,
+            file_metadata
+                .len()
+                .saturating_add(MIN_RUNTIME_RESERVE_BYTES)
+                <= available_ram,
             "not enough currently available system/container RAM to begin loading this model"
         );
 
@@ -218,12 +221,8 @@ impl LocalModel {
             kv_heads,
         };
         let weight_bytes = model.model_size().max(file_metadata.len());
-        let mut memory_estimate = estimate_memory(
-            baseline_rss,
-            weight_bytes,
-            shape,
-            options.context_tokens,
-        )?;
+        let mut memory_estimate =
+            estimate_memory(baseline_rss, weight_bytes, shape, options.context_tokens)?;
 
         let rss_after_load = current_process_rss_bytes()?;
         let projected_after_load = rss_after_load
@@ -318,7 +317,10 @@ impl LocalModel {
 
         let completion_capacity = self.options.context_tokens as usize - tokens.len();
         let effective_max_tokens = generation.max_tokens.min(completion_capacity as u32);
-        ensure!(effective_max_tokens > 0, "no context space remains for completion");
+        ensure!(
+            effective_max_tokens > 0,
+            "no context space remains for completion"
+        );
 
         let started = Instant::now();
         let batch_capacity = self.options.context_tokens.min(512) as usize;
@@ -434,7 +436,12 @@ mod tests {
     #[test]
     fn runtime_options_resolve_auto_threads_and_reject_tiny_context() {
         let defaults = RuntimeOptions::default();
-        assert!(defaults.validate().expect("default options should validate") > 0);
+        assert!(
+            defaults
+                .validate()
+                .expect("default options should validate")
+                > 0
+        );
 
         let mut invalid = defaults;
         invalid.context_tokens = 32;

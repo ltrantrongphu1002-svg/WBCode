@@ -220,8 +220,7 @@ fn run_inference(
         info.kv_heads,
         info.kv_cache_bytes as f64 / MIB as f64
     );
-    eprintln!("WB Code đang tạo câu trả lời...
-");
+    eprintln!("\nWB Code đang tạo câu trả lời...");
 
     let stdout = std::io::stdout();
     let mut output = stdout.lock();
@@ -478,7 +477,14 @@ mod tests {
             "2",
         ])
         .expect("run command should parse");
-        assert!(matches!(cli.command, Commands::Run { max_tokens: 64, threads: 2, .. }));
+        assert!(matches!(
+            cli.command,
+            Commands::Run {
+                max_tokens: 64,
+                threads: 2,
+                ..
+            }
+        ));
     }
 
     #[test]

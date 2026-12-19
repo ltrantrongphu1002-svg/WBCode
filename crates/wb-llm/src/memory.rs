@@ -86,8 +86,8 @@ pub(crate) fn estimate_memory(
 
 /// Read the current process resident set size, in bytes.
 pub(crate) fn current_process_rss_bytes() -> Result<u64> {
-    let pid = get_current_pid()
-        .map_err(|error| anyhow::anyhow!("cannot get current PID: {error}"))?;
+    let pid =
+        get_current_pid().map_err(|error| anyhow::anyhow!("cannot get current PID: {error}"))?;
     let mut system = System::new().map_err(|error| {
         anyhow::anyhow!("cannot initialize sysinfo for process memory sampling: {error}")
     })?;
