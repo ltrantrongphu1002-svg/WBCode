@@ -64,9 +64,13 @@ impl AppConfig {
         self.validate()?;
         let contents = self.to_toml()?;
 
-        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create config directory {}", parent.display()))?;
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent).with_context(|| {
+                format!("failed to create config directory {}", parent.display())
+            })?;
         }
 
         if overwrite {
@@ -262,7 +266,9 @@ mod tests {
     fn explicit_config_file_is_loaded_and_validated() {
         let path = unique_temp_file("valid");
         let config = AppConfig::default();
-        config.save_to(&path, false).expect("config file should be created");
+        config
+            .save_to(&path, false)
+            .expect("config file should be created");
 
         let loaded = load_config(Some(&path)).expect("config file should load");
         assert_eq!(loaded.config, config);

@@ -163,9 +163,7 @@ fn show_config(loaded: &LoadedConfig) -> Result<()> {
 
 fn run_doctor(loaded: &LoadedConfig, json: bool) -> Result<()> {
     let (memory, memory_error) = collect_memory_snapshot();
-    let logical_cpu_count = std::thread::available_parallelism()
-        .ok()
-        .map(usize::from);
+    let logical_cpu_count = std::thread::available_parallelism().ok().map(usize::from);
 
     let suggested_profile = match memory.as_ref() {
         Some(snapshot)
@@ -201,8 +199,7 @@ fn run_doctor(loaded: &LoadedConfig, json: bool) -> Result<()> {
             .map(|path| path.display().to_string()),
         active_profile: loaded.config.profile,
         suggested_profile,
-        suggestion_reason:
-            "Heuristic dựa trên RAM phát hiện được; chưa được xác nhận bằng benchmark model.",
+        suggestion_reason: "Heuristic dựa trên RAM phát hiện được; chưa được xác nhận bằng benchmark model.",
         inference_runtime: "Chưa triển khai — sẽ được thực hiện ở Giai đoạn 2.",
         status,
     };
