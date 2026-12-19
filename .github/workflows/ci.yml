@@ -50,12 +50,6 @@ jobs:
           cargo run --locked -p wb-cli -- --config "$temp_config" config init
           cargo run --locked -p wb-cli -- --config "$temp_config" config show
 
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
-
-      - name: Audit dependencies
-        run: cargo audit
-
       - name: Upload resolved Cargo.lock
         uses: actions/upload-artifact@v4
         with:
@@ -63,3 +57,9 @@ jobs:
           path: Cargo.lock
           if-no-files-found: error
           retention-days: 1
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Audit dependencies
+        run: cargo audit
