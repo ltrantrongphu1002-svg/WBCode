@@ -143,7 +143,9 @@ fn init_logging(configured_level: &str, verbosity: u8) -> Result<()> {
         .with_env_filter(filter)
         .with_target(false)
         .try_init()
-        .map_err(|error| anyhow::anyhow!("failed to initialize the global tracing subscriber: {error}"))?;
+        .map_err(|error| {
+            anyhow::anyhow!("failed to initialize the global tracing subscriber: {error}")
+        })?;
 
     Ok(())
 }
