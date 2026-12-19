@@ -402,6 +402,7 @@ impl LocalModel {
             prefill_rss <= self.options.memory_budget_bytes,
             "process RSS exceeded the configured cooperative memory budget during prompt prefill"
         );
+        peak_rss = peak_rss.max(prefill_rss);
 
         let sampler = if generation.temperature == 0.0 {
             LlamaSampler::greedy()
