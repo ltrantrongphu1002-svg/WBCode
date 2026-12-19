@@ -38,6 +38,15 @@ jobs:
       - name: Run workspace tests
         run: cargo test --workspace
 
+      - name: Smoke-test CLI
+        shell: bash
+        run: |
+          cargo run -p wb-cli -- --help
+          cargo run -p wb-cli -- doctor --json
+          temp_config="$(mktemp -d)/wb.toml"
+          cargo run -p wb-cli -- --config "$temp_config" config init
+          cargo run -p wb-cli -- --config "$temp_config" config show
+
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
 
