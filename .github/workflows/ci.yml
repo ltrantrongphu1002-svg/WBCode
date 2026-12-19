@@ -29,26 +29,37 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      - name: Resolve and verify dependency lockfile
+        run: cargo generate-lockfile
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Run workspace tests
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
 
       - name: Smoke-test CLI
         shell: bash
         run: |
-          cargo run -p wb-cli -- --help
-          cargo run -p wb-cli -- doctor --json
+          cargo run --locked -p wb-cli -- --help
+          cargo run --locked -p wb-cli -- doctor --json
           temp_config="$(mktemp -d)/wb.toml"
-          cargo run -p wb-cli -- --config "$temp_config" config init
-          cargo run -p wb-cli -- --config "$temp_config" config show
+          cargo run --locked -p wb-cli -- --config "$temp_config" config init
+          cargo run --locked -p wb-cli -- --config "$temp_config" config show
 
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
 
       - name: Audit dependencies
         run: cargo audit
+
+      - name: Upload resolved Cargo.lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: wbcode-cargo-lock
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 1
