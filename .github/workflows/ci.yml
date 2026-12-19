@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: rust-ci-${{ github.workflow }}-${{ github.ref }}
@@ -29,26 +29,59 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      - name: Resolve and verify dependency lockfile
+        shell: bash
+        run: |
+          if [[ ! -f Cargo.lock ]]; then
+            cargo generate-lockfile
+          fi
+          cargo metadata --locked --format-version 1 --no-deps >/dev/null
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Run workspace tests
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
 
       - name: Smoke-test CLI
         shell: bash
         run: |
-          cargo run -p wb-cli -- --help
-          cargo run -p wb-cli -- doctor --json
+          cargo run --locked -p wb-cli -- --help
+          cargo run --locked -p wb-cli -- doctor --json
           temp_config="$(mktemp -d)/wb.toml"
-          cargo run -p wb-cli -- --config "$temp_config" config init
-          cargo run -p wb-cli -- --config "$temp_config" config show
+          cargo run --locked -p wb-cli -- --config "$temp_config" config init
+          cargo run --locked -p wb-cli -- --config "$temp_config" config show
+
+      - name: Upload resolved Cargo.lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: wbcode-cargo-lock
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+        uses: taiki-e/install-action@v2.90.11
+        with:
+          tool: cargo-audit
+          checksum: true
 
       - name: Audit dependencies
         run: cargo audit
+
+      - name: Commit generated Cargo.lock on branch pushes
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          if git diff --cached --quiet; then
+            echo "Cargo.lock is already up to date."
+            exit 0
+          fi
+          git commit -m "build: commit resolved Cargo.lock"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

@@ -113,7 +113,7 @@ cargo test --workspace
 cargo audit
 ```
 
-The repository CI runs the same checks. On a clean checkout, run `cargo test` before `cargo audit` so Cargo creates `Cargo.lock`; the lockfile should be committed after dependency resolution is validated.
+The repository commits `Cargo.lock` so local builds and CI use the same resolved dependency graph. Use `cargo update` only when intentionally refreshing dependencies, review the lockfile diff, and run the full quality checks before committing. CI uses `--locked` for build, test, and smoke-test commands to detect an out-of-date lockfile.
 
 ## Current limitations
 
