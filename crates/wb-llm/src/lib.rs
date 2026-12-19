@@ -20,7 +20,7 @@ use tracing::{info, warn};
 const MIB: u64 = 1024 * 1024;
 
 /// Options for loading one CPU-only GGUF model.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct RuntimeOptions {
     /// Context window in tokens.
     pub context_tokens: u32,
@@ -28,16 +28,6 @@ pub struct RuntimeOptions {
     pub threads: u32,
     /// Cooperative process memory budget in bytes.
     pub memory_budget_bytes: u64,
-}
-
-impl Default for RuntimeOptions {
-    fn default() -> Self {
-        Self {
-            context_tokens: 0,
-            threads: 0,
-            memory_budget_bytes: 0,
-        }
-    }
 }
 
 impl RuntimeOptions {
