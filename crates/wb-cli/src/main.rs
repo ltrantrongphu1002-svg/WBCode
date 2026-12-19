@@ -478,15 +478,8 @@ mod tests {
 
     #[test]
     fn parses_cpu_run_command_with_auto_resource_defaults() {
-        let cli = Cli::try_parse_from([
-            "wb",
-            "run",
-            "--model",
-            "model.gguf",
-            "--prompt",
-            "hello",
-        ])
-        .expect("run command should parse");
+        let cli = Cli::try_parse_from(["wb", "run", "--model", "model.gguf", "--prompt", "hello"])
+            .expect("run command should parse");
         assert!(matches!(
             cli.command,
             Commands::Run {
@@ -501,9 +494,18 @@ mod tests {
     #[test]
     fn parses_explicit_large_context_and_generation_limits() {
         let cli = Cli::try_parse_from([
-            "wb", "run", "--model", "model.gguf", "--prompt", "hello",
-            "--context-tokens", "131072", "--max-tokens", "32768",
-            "--memory-budget-mib", "24576",
+            "wb",
+            "run",
+            "--model",
+            "model.gguf",
+            "--prompt",
+            "hello",
+            "--context-tokens",
+            "131072",
+            "--max-tokens",
+            "32768",
+            "--memory-budget-mib",
+            "24576",
         ])
         .expect("large explicit resource settings should parse");
         assert!(matches!(
