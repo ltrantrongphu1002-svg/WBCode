@@ -108,16 +108,17 @@ impl GenerationOptions {
     }
 }
 
-/// Loaded model and context.
+/// Loaded model and CPU backend.
 ///
-/// Field order is intentional: the context is destroyed before its model, and
-/// the model before the backend it was created with.
+/// An inference context is created inside each `generate` call. This keeps its
+/// borrow of the model/backend local instead of storing a self-referential
+/// context beside the model that owns its lifetime.
 pub struct LocalModel {
-    context: LlamaContext,
     model: LlamaModel,
     _backend: LlamaBackend,
     model_path: PathBuf,
     options: RuntimeOptions,
+    threads: u32,
     memory_estimate: MemoryEstimate,
 }
 
@@ -142,7 +143,7 @@ pub struct ModelInfo {
     pub runtime_reserve_bytes: u64,
     /// Configured cooperative process budget.
     pub memory_budget_bytes: u64,
-    /// Process RSS immediately after context creation.
+    /// Process RSS immediately after loading the model, before context allocation.
     pub process_rss_bytes: u64,
 }
 
@@ -246,36 +247,23 @@ impl LocalModel {
             bytes_to_gib(available_after_model_load)
         );
 
-        let context_params = LlamaContextParams::default()
-            .with_n_ctx(NonZeroU32::new(options.context_tokens))
-            .with_n_batch(options.context_tokens.min(512))
-            .with_n_threads(threads as i32);
-        let context = model
-            .new_context(&backend, context_params)
-            .context("failed to allocate llama.cpp inference context")?;
-
-        let rss_after_context = current_process_rss_bytes()?;
-        ensure!(
-            rss_after_context <= options.memory_budget_bytes,
-            "process RSS exceeded the configured memory budget after allocating the inference context"
-        );
-        memory_estimate.observed_process_rss_bytes = rss_after_context;
+        memory_estimate.observed_process_rss_bytes = rss_after_load;
 
         info!(
             model_bytes = weight_bytes,
             kv_cache_estimate_bytes = memory_estimate.kv_cache_bytes,
             runtime_reserve_bytes = memory_estimate.runtime_reserve_bytes,
             projected_bytes = projected_load,
-            observed_rss_bytes = rss_after_context,
-            "GGUF model loaded"
+            observed_rss_bytes = rss_after_load,
+            "GGUF model loaded; inference context will be allocated on generation"
         );
 
         Ok(Self {
-            context,
             model,
             _backend: backend,
             model_path: path.to_path_buf(),
             options,
+            threads,
             memory_estimate,
         })
     }
@@ -314,7 +302,6 @@ impl LocalModel {
         generation.validate()?;
         ensure!(!prompt.trim().is_empty(), "prompt must not be empty");
 
-        self.context.clear_kv_cache();
         let tokens = self
             .model
             .str_to_token(prompt, AddBos::Always)
@@ -332,6 +319,22 @@ impl LocalModel {
             "no context space remains for completion"
         );
 
+        // The native context borrows the model/backend. Keep it local to this
+        // call instead of placing a self-referential context in LocalModel.
+        let context_params = LlamaContextParams::default()
+            .with_n_ctx(NonZeroU32::new(self.options.context_tokens))
+            .with_n_batch(self.options.context_tokens.min(512))
+            .with_n_threads(self.threads as i32);
+        let mut context = self
+            .model
+            .new_context(&self._backend, context_params)
+            .context("failed to allocate llama.cpp inference context")?;
+        let mut peak_rss = current_process_rss_bytes()?;
+        ensure!(
+            peak_rss <= self.options.memory_budget_bytes,
+            "process RSS exceeded the configured memory budget after allocating the inference context"
+        );
+
         let started = Instant::now();
         let batch_capacity = self.options.context_tokens.min(512) as usize;
         let mut batch = LlamaBatch::new(batch_capacity, 1);
@@ -345,7 +348,7 @@ impl LocalModel {
                     .add(*token, position, &[0], index + 1 == tokens.len())
                     .context("failed to add prompt token to llama.cpp batch")?;
             }
-            self.context
+            context
                 .decode(&mut batch)
                 .context("llama.cpp failed while evaluating the prompt")?;
         }
@@ -364,10 +367,8 @@ impl LocalModel {
         let mut position = i32::try_from(tokens.len()).context("prompt is too long")?;
         let mut decoder = encoding_rs::UTF_8.new_decoder();
         let mut generated_tokens = 0_u32;
-        let mut peak_rss = current_process_rss_bytes()?;
-
         for step in 0..effective_max_tokens {
-            let token = sampler.sample(&self.context, 0);
+            let token = sampler.sample(&context, 0);
             if self.model.is_eog_token(token) {
                 break;
             }
@@ -386,7 +387,7 @@ impl LocalModel {
             batch
                 .add(token, position, &[0], true)
                 .context("failed to add generated token to llama.cpp batch")?;
-            self.context
+            context
                 .decode(&mut batch)
                 .context("llama.cpp failed while decoding a generated token")?;
             position += 1;
