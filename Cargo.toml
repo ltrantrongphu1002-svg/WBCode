@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/wb-core",
+  "crates/wb-llm",
+  "crates/wb-agent",
+  "crates/wb-orchestrator",
+  "crates/wb-memory",
+  "crates/wb-tools",
+  "crates/wb-search",
+  "crates/wb-index",
+  "crates/wb-mcp",
+  "crates/wb-browser",
+  "crates/wb-safety",
+  "crates/wb-eval",
+  "crates/wb-cli",
+  "crates/wb-tui",
+  "crates/wb-gui",
+]
+default-members = ["crates/wb-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+authors = ["WhiteBlack"]
+license = "MIT"
+repository = "https://github.com/ltrantrongphu1002-svg/WBCode"
+
+[workspace.dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+directories = "6.0.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sysinfo = "0.40.5"
+toml = "1.2.1"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["env-filter", "fmt"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
