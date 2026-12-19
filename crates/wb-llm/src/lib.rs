@@ -364,10 +364,11 @@ impl LocalModel {
             ])
         };
 
-        let mut position = i32::try_from(tokens.len()).context("prompt is too long")?;
+        let first_generation_position =
+            i32::try_from(tokens.len()).context("prompt is too long")?;
         let mut decoder = encoding_rs::UTF_8.new_decoder();
         let mut generated_tokens = 0_u32;
-        for step in 0..effective_max_tokens {
+        for (step, position) in (0..effective_max_tokens).zip(first_generation_position..) {
             let token = sampler.sample(&context, 0);
             if self.model.is_eog_token(token) {
                 break;
@@ -378,7 +379,13 @@ impl LocalModel {
                 .token_to_bytes(token, Special::Plaintext)
                 .context("failed to decode generated token bytes")?;
             let mut chunk = String::new();
-            decoder.decode_to_string(&bytes, &mut chunk, false);
+            let (decode_result, _, had_errors) =
+                decoder.decode_to_string(&bytes, &mut chunk, false);
+            ensure!(
+                decode_result == encoding_rs::CoderResult::InputEmpty,
+                "UTF-8 decoder could not consume the generated token bytes"
+            );
+            ensure!(!had_errors, "model emitted invalid UTF-8 token bytes");
             if !chunk.is_empty() {
                 on_chunk(&chunk)?;
             }
@@ -390,7 +397,6 @@ impl LocalModel {
             context
                 .decode(&mut batch)
                 .context("llama.cpp failed while decoding a generated token")?;
-            position += 1;
             generated_tokens += 1;
 
             // Sampling every eight tokens keeps sysinfo overhead low while
@@ -414,7 +420,15 @@ impl LocalModel {
         }
 
         let mut tail = String::new();
-        decoder.decode_to_string(&[], &mut tail, true);
+        let (decode_result, _, had_errors) = decoder.decode_to_string(&[], &mut tail, true);
+        ensure!(
+            decode_result == encoding_rs::CoderResult::InputEmpty,
+            "UTF-8 decoder could not flush the final token bytes"
+        );
+        ensure!(
+            !had_errors,
+            "model ended with an incomplete or invalid UTF-8 sequence"
+        );
         if !tail.is_empty() {
             on_chunk(&tail)?;
         }
@@ -461,13 +475,17 @@ mod tests {
 
     #[test]
     fn generation_options_reject_nan_temperature_and_invalid_top_p() {
-        let mut options = GenerationOptions::default();
-        options.temperature = f32::NAN;
-        assert!(options.validate().is_err());
+        let nan_temperature = GenerationOptions {
+            temperature: f32::NAN,
+            ..GenerationOptions::default()
+        };
+        assert!(nan_temperature.validate().is_err());
 
-        options.temperature = 0.7;
-        options.top_p = 0.0;
-        assert!(options.validate().is_err());
+        let invalid_top_p = GenerationOptions {
+            top_p: 0.0,
+            ..GenerationOptions::default()
+        };
+        assert!(invalid_top_p.validate().is_err());
     }
 
     #[test]
