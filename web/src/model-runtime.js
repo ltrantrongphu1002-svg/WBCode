@@ -38,27 +38,30 @@ export class BrowserModelRuntime {
       throw new RangeError("CPU threads phải nằm trong khoảng 1–8.");
     }
 
-    // Wllama enables WebGPU automatically. Probe for an actual adapter first;
-    // unsupported/blocked browsers explicitly select the CPU/WebAssembly path.
-    const webGpuEnabled = Boolean(useWebGpu && await hasWebGpuAdapter());
-    const engine = new Wllama(
-      { default: wasmUrl },
-      { logger: LoggerWithoutDebug }
-    );
-    engine.setCompat({ wasm: compatWasmUrl });
-
-    const loadParams = {
-      n_ctx: nCtx,
-      n_threads: threads,
-      n_parallel: 1,
-      jinja: true
-    };
-    if (!webGpuEnabled) loadParams.n_gpu_layers = 0;
-
+    // Set the lock before probing adapters or allocating worker/model resources.
+    // This prevents concurrent callers from racing into two model loads.
     this.#busy = true;
+    let engine = null;
+    let webGpuEnabled = false;
     try {
-      // Wllama owns its inference worker(s); this wrapper keeps one engine
-      // instance and serializes every request through it.
+      // Wllama enables WebGPU automatically. Probe for an actual adapter first;
+      // unsupported/blocked browsers explicitly select the CPU/WebAssembly path.
+      webGpuEnabled = Boolean(useWebGpu && await hasWebGpuAdapter());
+      engine = new Wllama(
+        { default: wasmUrl },
+        { logger: LoggerWithoutDebug }
+      );
+      engine.setCompat({ wasm: compatWasmUrl });
+
+      const loadParams = {
+        n_ctx: nCtx,
+        n_threads: threads,
+        n_parallel: 1,
+        jinja: true
+      };
+      if (!webGpuEnabled) loadParams.n_gpu_layers = 0;
+
+      // One engine and one loaded model are shared by every sequential role.
       await engine.loadModel([file], loadParams);
       const info = engine.getLoadedContextInfo();
       this.#engine = engine;
@@ -75,13 +78,12 @@ export class BrowserModelRuntime {
       };
       return this.modelInfo;
     } catch (error) {
-      await engine.exit().catch(() => {});
+      if (engine) await engine.exit().catch(() => {});
       throw error;
     } finally {
       this.#busy = false;
     }
   }
-
   async generate(prompt, { maxTokens = 1024, onChunk = () => {} } = {}) {
     if (!this.#engine) throw new Error("Chưa nạp model GGUF.");
     if (this.#busy) throw new Error("Model đang xử lý yêu cầu khác; inference được xếp tuần tự.");
