@@ -51,9 +51,9 @@ export class BrowserModelRuntime {
       n_ctx: nCtx,
       n_threads: threads,
       n_parallel: 1,
-      jinja: true,
-      n_gpu_layers: webGpuEnabled ? -1 : 0
+      jinja: true
     };
+    if (!webGpuEnabled) loadParams.n_gpu_layers = 0;
 
     this.#busy = true;
     try {
