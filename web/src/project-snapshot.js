@@ -37,7 +37,11 @@ function normalizeRelativePath(file) {
 
 function isAllowedSourceFile(path) {
   const parts = path.split("/").filter(Boolean);
-  if (!parts.length || parts.some((part) => IGNORED_DIRECTORIES.has(part.toLowerCase()))) {
+  if (!parts.length || parts.some((part) =>
+    part === "." ||
+    part === ".." ||
+    IGNORED_DIRECTORIES.has(part.toLowerCase())
+  )) {
     return false;
   }
   const basename = parts.at(-1);
@@ -78,8 +82,30 @@ export async function buildProjectSnapshot(fileList, options = {}) {
   const maxTotalBytes = normalizeLimit(options.maxTotalBytes, DEFAULT_LIMITS.maxTotalBytes, 8 * 1024 * 1024);
 
   const allFiles = Array.from(fileList ?? []);
-  const candidates = allFiles
-    .map((file) => ({ file, path: normalizeRelativePath(file) }))
+  const normalizedFiles = allFiles.map((file) => ({
+    file,
+    path: normalizeRelativePath(file)
+  }));
+  // webkitdirectory includes the selected directory name in every relative path.
+  // Strip that one common root component so root manifests and source paths sort
+  // consistently and the prompt receives project-relative paths.
+  const firstSegments = normalizedFiles
+    .map(({ path }) => path.split("/").filter(Boolean))
+    .filter((parts) => parts.length > 1)
+    .map((parts) => parts[0]);
+  const commonRoot = firstSegments.length === normalizedFiles.length &&
+    firstSegments.length > 0 &&
+    firstSegments.every((segment) => segment === firstSegments[0])
+      ? firstSegments[0]
+      : null;
+
+  const candidates = normalizedFiles
+    .map(({ file, path }) => ({
+      file,
+      path: commonRoot && path.startsWith(`${commonRoot}/`)
+        ? path.slice(commonRoot.length + 1)
+        : path
+    }))
     .filter(({ file, path }) => path && Number.isFinite(file?.size) && file.size > 0)
     .filter(({ path }) => isAllowedSourceFile(path))
     .sort((a, b) => filePriority(a.path) - filePriority(b.path) || a.path.localeCompare(b.path));

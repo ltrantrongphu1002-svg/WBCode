@@ -57,3 +57,15 @@ test("snapshot respects file-count and byte budgets", async () => {
   assert.equal(result.skippedByBudget, 2);
   assert.ok(result.includedBytes <= 1024);
 });
+
+test("snapshot rejects parent and current-directory path segments", async () => {
+  const files = [
+    file("../outside.rs", "outside"),
+    file("./odd.rs", "current"),
+    file("src/safe.rs", "safe")
+  ];
+  const result = await buildProjectSnapshot(files);
+  assert.equal(result.includedFiles, 1);
+  assert.match(result.content, /FILE: src\/safe.rs/);
+  assert.doesNotMatch(result.content, /outside|current/);
+});
