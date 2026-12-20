@@ -237,7 +237,6 @@ fn take_utf8_bytes(value: &str, max_bytes: usize) -> String {
     output
 }
 
-
 fn file_priority(path: &Path, root: &Path) -> u8 {
     let name = path
         .file_name()
@@ -320,7 +319,10 @@ mod tests {
     #[test]
     fn source_code_is_prioritized_before_readme_and_docs() {
         let root = Path::new(".");
-        assert!(file_priority(Path::new("README.md"), root) > file_priority(Path::new("src/main.rs"), root));
+        assert!(
+            file_priority(Path::new("README.md"), root)
+                > file_priority(Path::new("src/main.rs"), root)
+        );
         assert_eq!(file_priority(Path::new("Cargo.toml"), root), 0);
     }
 
@@ -340,7 +342,8 @@ mod tests {
         fs::create_dir_all(&root).expect("temp directory should be created");
         fs::write(root.join("z.rs"), "z").expect("file should be written");
         fs::write(root.join("a.rs"), "a").expect("file should be written");
-        let snapshot = collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
+        let snapshot =
+            collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
         assert!(snapshot.content.find("a.rs").unwrap() < snapshot.content.find("z.rs").unwrap());
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
