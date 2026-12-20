@@ -6,7 +6,7 @@ cd "$repo_root"
 
 runtime_manifest="crates/wb-llm/Cargo.toml"
 runtime_source="crates/wb-llm"
-model_dependency_pattern='^[[:space:]]*(llama-cpp(-sys)?|llama_cpp|candle(-core|-transformers)?|ort|onnxruntime|tract-onnx|tch|burn|mistralrs)[[:space:]]*='
+model_dependency_pattern='^[[:space:]]*(llama-cpp(-sys)?(-[0-9]+)?|llama_cpp|candle(-core|-transformers)?|ort|onnxruntime|tract-onnx|tch|burn|mistralrs)[[:space:]]*='
 native_loader_pattern='LlamaBackend::init|LlamaModel::load_from_file|Candle::.*load|OrtBuilder|CModule::load|tract_onnx'
 
 if [[ ! -f "$runtime_manifest" ]]; then
