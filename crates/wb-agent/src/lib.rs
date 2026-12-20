@@ -224,35 +224,39 @@ If a heading has no supported content, say so rather than fabricate it.
 }
 
 fn build_handoff(results: &[AgentResult], max_chars: usize) -> String {
-    if results.is_empty() {
-        return String::new();
-    }
-
     let mut handoff = String::new();
-    for result in results {
-        if handoff.chars().count() >= max_chars {
+    for result in results.iter().rev() {
+        let header = format!("\n--- {} ---\n", result.role.name());
+        let used = handoff.chars().count();
+        let remaining = max_chars.saturating_sub(used + header.chars().count());
+        if remaining == 0 {
             break;
         }
-        let remaining = max_chars.saturating_sub(handoff.chars().count());
-        let excerpt = truncate_chars(&result.output, MAX_OUTPUT_CHARS_PER_HANDOFF.min(remaining));
+        let excerpt = truncate_chars(
+            &result.output,
+            MAX_OUTPUT_CHARS_PER_HANDOFF.min(remaining),
+        );
         if excerpt.is_empty() {
             continue;
         }
-        handoff.push_str("\n--- ");
-        handoff.push_str(result.role.name());
-        handoff.push_str(" ---\n");
+        handoff.push_str(&header);
         handoff.push_str(&excerpt);
-        handoff.push('\n');
     }
     handoff
 }
 
 fn truncate_chars(value: &str, max_chars: usize) -> String {
-    if value.chars().count() <= max_chars {
+    const MARKER: &str = "[handoff truncated]";
+    let value_chars = value.chars().count();
+    if value_chars <= max_chars {
         return value.to_owned();
     }
-    let mut output: String = value.chars().take(max_chars).collect();
-    output.push_str("\n[handoff truncated for context efficiency]");
+    let marker_chars = MARKER.chars().count();
+    if max_chars <= marker_chars {
+        return value.chars().take(max_chars).collect();
+    }
+    let mut output: String = value.chars().take(max_chars - marker_chars).collect();
+    output.push_str(MARKER);
     output
 }
 
@@ -299,6 +303,33 @@ mod tests {
         let result = truncate_chars(&input, MAX_OUTPUT_CHARS_PER_HANDOFF);
         assert!(result.is_char_boundary(result.len()));
         assert!(result.contains("[handoff truncated"));
+    }
+
+    #[test]
+    fn handoff_prioritizes_the_most_recent_role() {
+        let stats = GenerationStats {
+            prompt_tokens: 0,
+            generated_tokens: 0,
+            elapsed: std::time::Duration::ZERO,
+            tokens_per_second: 0.0,
+            peak_process_rss_bytes: 0,
+        };
+        let results = vec![
+            AgentResult {
+                role: AgentRole::Architect,
+                output: "A".repeat(1_000),
+                stats: stats.clone(),
+            },
+            AgentResult {
+                role: AgentRole::Implementer,
+                output: "B".repeat(1_000),
+                stats,
+            },
+        ];
+        let handoff = build_handoff(&results, 256);
+        assert!(handoff.contains(AgentRole::Implementer.name()));
+        assert!(!handoff.contains(AgentRole::Architect.name()));
+        assert!(handoff.chars().count() <= 256);
     }
 
     #[test]
