@@ -10,3 +10,8 @@ publish = false
 
 [lints]
 workspace = true
+
+[dependencies]
+anyhow.workspace = true
+wb-agent = { path = "../wb-agent" }
+wb-llm = { path = "../wb-llm" }

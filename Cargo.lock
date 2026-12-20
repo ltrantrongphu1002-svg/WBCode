@@ -1450,6 +1450,10 @@ dependencies = [
 [[package]]
 name = "wb-agent"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "wb-llm",
+]
 
 [[package]]
 name = "wb-browser"
@@ -1469,6 +1473,7 @@ dependencies = [
  "tracing-subscriber",
  "wb-core",
  "wb-llm",
+ "wb-orchestrator",
 ]
 
 [[package]]
@@ -1515,6 +1520,11 @@ version = "0.1.0"
 [[package]]
 name = "wb-orchestrator"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "wb-agent",
+ "wb-llm",
+]
 
 [[package]]
 name = "wb-safety"
