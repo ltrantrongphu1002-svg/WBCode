@@ -164,12 +164,7 @@ pub struct AgentResult {
     pub stats: GenerationStats,
 }
 
-fn build_prompt(
-    role: AgentRole,
-    task: &str,
-    project_context: &str,
-    handoff: &str,
-) -> String {
+fn build_prompt(role: AgentRole, task: &str, project_context: &str, handoff: &str) -> String {
     let context = if project_context.trim().is_empty() {
         "(No project files were supplied. Do not assume repository contents.)"
     } else {
