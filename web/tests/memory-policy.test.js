@@ -10,9 +10,10 @@ import {
 } from "../src/memory-policy.js";
 
 test("resource plan caps threads and includes the requested one-GiB soft allowance", () => {
-  const plan = getBrowserResourcePlan({ hardwareConcurrency: 32, deviceMemory: 16 });
+  const plan = getBrowserResourcePlan({ hardwareConcurrency: 32, deviceMemory: 16 }, true);
   assert.equal(plan.threads, 8);
   assert.equal(plan.extraRamBudgetMiB, 1024);
+  assert.equal(plan.multiThreadEnabled, true);
   assert.equal(EXTRA_RAM_BUDGET_MIB, 1024);
   assert.equal(plan.memoryLimitEnforced, false);
 });
@@ -50,4 +51,10 @@ test("WebGPU detection handles a missing adapter and request errors", async () =
 test("WebGPU detection accepts an available adapter", async () => {
   const adapter = {};
   assert.equal(await hasWebGpuAdapter({ gpu: { requestAdapter: async () => adapter } }), true);
+});
+
+test("resource plan forces one WebAssembly thread without cross-origin isolation", () => {
+  const plan = getBrowserResourcePlan({ hardwareConcurrency: 32 }, false);
+  assert.equal(plan.threads, 1);
+  assert.equal(plan.multiThreadEnabled, false);
 });

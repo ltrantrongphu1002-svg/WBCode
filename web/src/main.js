@@ -24,9 +24,12 @@ const cpuThreads = byId("cpu-threads");
 
 const resourcePlan = getBrowserResourcePlan();
 cpuThreads.value = String(resourcePlan.threads);
+const threadingProfile = resourcePlan.multiThreadEnabled
+  ? `WebAssembly đa luồng: ${resourcePlan.threads} threads.`
+  : "WebAssembly một luồng: host chưa bật cross-origin isolation.";
 deviceProfile.textContent = resourcePlan.reportedDeviceMemoryGiB
-  ? `CPU logic: ${resourcePlan.logicalCpuCount} · RAM thiết bị báo cáo xấp xỉ: ${resourcePlan.reportedDeviceMemoryGiB} GiB (không phải RAM trống).`
-  : `CPU logic: ${resourcePlan.logicalCpuCount} · Trình duyệt không cung cấp ước lượng RAM thiết bị.`;
+  ? `CPU logic: ${resourcePlan.logicalCpuCount} · ${threadingProfile} RAM thiết bị báo cáo xấp xỉ: ${resourcePlan.reportedDeviceMemoryGiB} GiB (không phải RAM trống).`
+  : `CPU logic: ${resourcePlan.logicalCpuCount} · ${threadingProfile} Trình duyệt không cung cấp ước lượng RAM thiết bị.`;
 
 let isRunning = false;
 

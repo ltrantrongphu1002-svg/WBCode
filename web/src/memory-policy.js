@@ -3,12 +3,20 @@ export const DEFAULT_CONTEXT_TOKENS = 4096;
 export const MIN_CONTEXT_TOKENS = 2048;
 export const MAX_CONTEXT_TOKENS = 8192;
 
-export function getBrowserResourcePlan(environment = globalThis.navigator) {
+export function getBrowserResourcePlan(
+  environment = globalThis.navigator,
+  crossOriginIsolated = globalThis.crossOriginIsolated === true
+) {
   const reportedCpuCount = Number(environment?.hardwareConcurrency);
   const logicalCpuCount = Number.isFinite(reportedCpuCount) && reportedCpuCount > 0
     ? Math.floor(reportedCpuCount)
     : 2;
-  const threads = Math.max(1, Math.min(8, Math.floor(logicalCpuCount / 2) || 1));
+  const multiThreadEnabled = Boolean(
+    crossOriginIsolated && typeof SharedArrayBuffer !== "undefined"
+  );
+  const threads = multiThreadEnabled
+    ? Math.max(1, Math.min(8, Math.floor(logicalCpuCount / 2) || 1))
+    : 1;
   const reportedMemory = Number(environment?.deviceMemory);
   const reportedDeviceMemoryGiB = Number.isFinite(reportedMemory) && reportedMemory > 0
     ? reportedMemory
@@ -19,6 +27,7 @@ export function getBrowserResourcePlan(environment = globalThis.navigator) {
     threads,
     reportedDeviceMemoryGiB,
     extraRamBudgetMiB: EXTRA_RAM_BUDGET_MIB,
+    multiThreadEnabled,
     memoryLimitEnforced: false
   };
 }
