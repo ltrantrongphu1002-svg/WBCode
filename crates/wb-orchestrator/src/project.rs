@@ -12,21 +12,41 @@ const MAX_FILE_CHARS: usize = 12_000;
 const MAX_DEPTH: usize = 10;
 
 const IGNORED_DIRS: &[&str] = &[
-    ".git", "target", "node_modules", "dist", "build", "out", "vendor",
-    "third_party", ".venv", "venv", "__pycache__", ".next", ".nuxt",
-    ".cache", "coverage", "Pods", ".idea",
+    ".git",
+    "target",
+    "node_modules",
+    "dist",
+    "build",
+    "out",
+    "vendor",
+    "third_party",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".next",
+    ".nuxt",
+    ".cache",
+    "coverage",
+    "Pods",
+    ".idea",
 ];
 
 const INCLUDED_NAMES: &[&str] = &[
-    "Cargo.toml", "package.json", "tsconfig.json",
-    "pyproject.toml", "requirements.txt", "Makefile", "Dockerfile",
-    ".gitignore", ".editorconfig",
+    "Cargo.toml",
+    "package.json",
+    "tsconfig.json",
+    "pyproject.toml",
+    "requirements.txt",
+    "Makefile",
+    "Dockerfile",
+    ".gitignore",
+    ".editorconfig",
 ];
 
 const INCLUDED_EXTENSIONS: &[&str] = &[
-    "rs", "toml", "json", "yaml", "yml", "md", "ts", "tsx", "js", "jsx",
-    "mjs", "c", "h", "cc", "cpp", "hpp", "py", "go", "java", "kt", "swift",
-    "cs", "php", "rb", "sh", "sql", "html", "css", "scss", "vue", "svelte",
+    "rs", "toml", "json", "yaml", "yml", "md", "ts", "tsx", "js", "jsx", "mjs", "c", "h", "cc",
+    "cpp", "hpp", "py", "go", "java", "kt", "swift", "cs", "php", "rb", "sh", "sql", "html", "css",
+    "scss", "vue", "svelte",
 ];
 
 #[derive(Debug, Clone)]
@@ -63,7 +83,8 @@ impl Collector {
             }
 
             let path = entry.path();
-            let file_type = entry.file_type()
+            let file_type = entry
+                .file_type()
                 .with_context(|| format!("cannot inspect {}", path.display()))?;
             if file_type.is_symlink() {
                 continue;
@@ -83,8 +104,12 @@ impl Collector {
     }
 }
 
-pub(crate) fn collect_project_snapshot(root: &Path, max_total_bytes: usize) -> Result<ProjectSnapshot> {
-    let canonical_root = root.canonicalize()
+pub(crate) fn collect_project_snapshot(
+    root: &Path,
+    max_total_bytes: usize,
+) -> Result<ProjectSnapshot> {
+    let canonical_root = root
+        .canonicalize()
         .with_context(|| format!("project path does not exist: {}", root.display()))?;
     ensure!(canonical_root.is_dir(), "project path is not a directory");
 
@@ -124,7 +149,8 @@ pub(crate) fn collect_project_snapshot(root: &Path, max_total_bytes: usize) -> R
             }
         };
         let mut raw = Vec::with_capacity(metadata.len() as usize);
-        file.take(MAX_FILE_BYTES + 1).read_to_end(&mut raw)
+        file.take(MAX_FILE_BYTES + 1)
+            .read_to_end(&mut raw)
             .with_context(|| format!("cannot read project file {}", path.display()))?;
         if raw.contains(&0) {
             continue;
@@ -133,7 +159,8 @@ pub(crate) fn collect_project_snapshot(root: &Path, max_total_bytes: usize) -> R
             Ok(source) => source,
             Err(_) => continue,
         };
-        let relative = path.strip_prefix(&canonical_root)
+        let relative = path
+            .strip_prefix(&canonical_root)
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
@@ -161,7 +188,11 @@ pub(crate) fn collect_project_snapshot(root: &Path, max_total_bytes: usize) -> R
         }
         let separator = format!("\n\n===== FILE: {relative} =====\n");
         let separator_len = separator.len();
-        if bytes_included.saturating_add(separator_len).saturating_add(excerpt.len()) > max_total_bytes {
+        if bytes_included
+            .saturating_add(separator_len)
+            .saturating_add(excerpt.len())
+            > max_total_bytes
+        {
             let allowed = max_total_bytes.saturating_sub(bytes_included + separator_len);
             excerpt = take_utf8_bytes(&excerpt, allowed);
             collector.truncated = true;
@@ -203,19 +234,29 @@ fn take_utf8_bytes(value: &str, max_bytes: usize) -> String {
 
 
 fn file_priority(path: &Path) -> u8 {
-    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
     if matches!(
         name,
-        "Cargo.toml" | "package.json" | "tsconfig.json" | "pyproject.toml"
-            | "requirements.txt" | "Makefile" | "Dockerfile"
+        "Cargo.toml"
+            | "package.json"
+            | "tsconfig.json"
+            | "pyproject.toml"
+            | "requirements.txt"
+            | "Makefile"
+            | "Dockerfile"
     ) {
         return 0;
     }
 
     match path.extension().and_then(|extension| extension.to_str()) {
-        Some("rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "c" | "h" | "cc" | "cpp"
-            | "hpp" | "py" | "go" | "java" | "kt" | "swift" | "cs" | "php" | "rb"
-            | "sh" | "sql" | "vue" | "svelte") => 1,
+        Some(
+            "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "c" | "h" | "cc" | "cpp" | "hpp" | "py"
+            | "go" | "java" | "kt" | "swift" | "cs" | "php" | "rb" | "sh" | "sql" | "vue"
+            | "svelte",
+        ) => 1,
         Some("toml" | "json" | "yaml" | "yml" | "html" | "css" | "scss") => 2,
         Some("md") => 3,
         _ => 4,
@@ -223,7 +264,8 @@ fn file_priority(path: &Path) -> u8 {
 }
 
 fn should_include(path: &Path) -> bool {
-    if path.file_name()
+    if path
+        .file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| INCLUDED_NAMES.contains(&name))
     {
@@ -231,7 +273,9 @@ fn should_include(path: &Path) -> bool {
     }
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| INCLUDED_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()))
+        .is_some_and(|extension| {
+            INCLUDED_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+        })
 }
 
 #[cfg(test)]
@@ -252,12 +296,16 @@ mod tests {
         let root = temp_root();
         fs::create_dir_all(root.join("src")).expect("src should be created");
         fs::create_dir_all(root.join("target")).expect("target should be created");
-        fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").expect("manifest should be written");
+        fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n")
+            .expect("manifest should be written");
         fs::write(root.join("src/main.rs"), "fn main() {}\n").expect("source should be written");
-        fs::write(root.join("target/ignored.rs"), "this must be ignored").expect("target file should be written");
-        fs::write(root.join("Cargo.lock"), "large dependency lock data").expect("lockfile should be written");
+        fs::write(root.join("target/ignored.rs"), "this must be ignored")
+            .expect("target file should be written");
+        fs::write(root.join("Cargo.lock"), "large dependency lock data")
+            .expect("lockfile should be written");
 
-        let snapshot = collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
+        let snapshot =
+            collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
         assert!(snapshot.content.contains("Cargo.toml"));
         assert!(snapshot.content.contains("src/main.rs"));
         assert!(!snapshot.content.contains("ignored.rs"));
