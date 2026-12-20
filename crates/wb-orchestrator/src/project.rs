@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 
 const MAX_FILES: usize = 80;
+const MAX_DISCOVERED_FILES: usize = 2_000;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_FILE_CHARS: usize = 12_000;
 const MAX_DEPTH: usize = 10;
@@ -77,7 +78,7 @@ impl Collector {
         entries.sort_by_key(|entry| entry.file_name());
 
         for entry in entries {
-            if self.files.len() >= MAX_FILES {
+            if self.files.len() >= MAX_DISCOVERED_FILES {
                 self.truncated = true;
                 break;
             }
@@ -119,10 +120,14 @@ pub(crate) fn collect_project_snapshot(
     };
     collector.walk(&canonical_root, 0)?;
     collector.files.sort_by(|left, right| {
-        file_priority(left)
-            .cmp(&file_priority(right))
+        file_priority(left, &canonical_root)
+            .cmp(&file_priority(right, &canonical_root))
             .then_with(|| left.cmp(right))
     });
+    if collector.files.len() > MAX_FILES {
+        collector.files.truncate(MAX_FILES);
+        collector.truncated = true;
+    }
 
     let mut content = String::new();
     let mut bytes_included = 0usize;
@@ -233,21 +238,19 @@ fn take_utf8_bytes(value: &str, max_bytes: usize) -> String {
 }
 
 
-fn file_priority(path: &Path) -> u8 {
+fn file_priority(path: &Path, root: &Path) -> u8 {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
-    if matches!(
-        name,
-        "Cargo.toml"
-            | "package.json"
-            | "tsconfig.json"
-            | "pyproject.toml"
-            | "requirements.txt"
-            | "Makefile"
-            | "Dockerfile"
-    ) {
+    let is_root_manifest = path
+        .strip_prefix(root)
+        .is_ok_and(|relative| relative.components().count() == 1)
+        && matches!(
+            name,
+            "Cargo.toml" | "package.json" | "tsconfig.json" | "pyproject.toml"
+        );
+    if is_root_manifest {
         return 0;
     }
 
@@ -316,8 +319,9 @@ mod tests {
 
     #[test]
     fn source_code_is_prioritized_before_readme_and_docs() {
-        assert!(file_priority(Path::new("README.md")) > file_priority(Path::new("src/main.rs")));
-        assert_eq!(file_priority(Path::new("Cargo.toml")), 0);
+        let root = Path::new(".");
+        assert!(file_priority(Path::new("README.md"), root) > file_priority(Path::new("src/main.rs"), root));
+        assert_eq!(file_priority(Path::new("Cargo.toml"), root), 0);
     }
 
     #[test]
