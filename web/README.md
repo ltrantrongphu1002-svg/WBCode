@@ -20,7 +20,7 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite, choose one GGUF file, load it, then provide a task. You may paste code or a small source snapshot into Project context.
+Open the local URL printed by Vite, choose one GGUF file, load it, then provide a task. You may paste code or select a project folder. Folder scanning is deterministic and read-only; it prioritizes manifests/source and skips build/dependency trees, secrets, and files outside the allowlist.
 
 ## Test and production build
 
@@ -48,7 +48,7 @@ The browser's `navigator.deviceMemory` value, when available, is only a coarse e
 ## Current scope and limitations
 
 - The browser screen accepts one local GGUF file. It does not send the file to a server.
-- Project context is pasted by the user; automatic folder scanning and Git workspace integration are not yet wired into this web slice.
+- Project context can be pasted or built from a user-selected folder. The bounded snapshot is read-only; Git workspace integration is not yet wired into this web slice.
 - The workflow analyzes and proposes changes only. It does not modify source files or execute shell commands.
 - Five roles are sequential prompt specializations, not five model instances.
 - Only one model can be loaded by a single `BrowserModelRuntime` instance. Unload it before selecting another model.

@@ -177,7 +177,7 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 - The memory guard is cooperative and does not enforce a hard RSS ceiling. Auto mode reserves 1 GiB for the OS, but actual native allocations can still spike between RSS samples.
 - No model is bundled or downloaded automatically; users supply one licensed GGUF file.
 - No official cross-platform native inference build has been validated on Windows/macOS yet.
-- Browser project-folder scanning, Git workspace integration, sandboxed command execution, automatic file editing, index/RAG, MCP, native GUI, and TUI remain future implementation phases.
+- Browser Git workspace integration, sandboxed command execution, automatic file editing, index/RAG, MCP, native GUI, and TUI remain future implementation phases.
 - Linux CI is not a substitute for Windows/macOS build tests.
 
 Do not interpret the memory estimate as a guarantee that every GGUF model will fit. Test the exact model, context size and target machine before relying on its resource profile. Context beyond the model's trained length requires suitable RoPE/scaling support and may reduce output quality.

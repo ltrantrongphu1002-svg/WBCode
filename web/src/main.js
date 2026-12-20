@@ -1,6 +1,7 @@
 import "./styles.css";
 
 import { runAgentTeam } from "./agent-team.js";
+import { buildProjectSnapshot } from "./project-snapshot.js";
 import { BrowserModelRuntime } from "./model-runtime.js";
 import {
   getBrowserResourcePlan,
@@ -21,6 +22,8 @@ const runState = byId("run-state");
 const results = byId("results");
 const deviceProfile = byId("device-profile");
 const cpuThreads = byId("cpu-threads");
+const projectFolder = byId("project-folder");
+const projectFolderStatus = byId("project-folder-status");
 
 const resourcePlan = getBrowserResourcePlan();
 cpuThreads.value = String(resourcePlan.threads);
@@ -66,6 +69,28 @@ function createAgentCard(role) {
 }
 
 const activeCards = new Map();
+
+projectFolder.addEventListener("change", async () => {
+  const files = Array.from(projectFolder.files ?? []);
+  if (!files.length) return;
+
+  projectFolder.disabled = true;
+  setStatus(projectFolderStatus, `Đang quét snapshot read-only từ ${files.length} file được chọn…`, "working");
+  try {
+    const snapshot = await buildProjectSnapshot(files);
+    byId("project-context").value = snapshot.content;
+    setStatus(
+      projectFolderStatus,
+      `Đã nạp ${snapshot.includedFiles}/${snapshot.totalFiles} file source · ${(snapshot.includedBytes / 1024).toFixed(0)} KiB. Bỏ qua ${snapshot.omittedByFilter} file theo bộ lọc và ${snapshot.skippedByBudget} file do giới hạn dung lượng.`,
+      "success"
+    );
+  } catch (error) {
+    setStatus(projectFolderStatus, `Không thể đọc thư mục: ${error?.message ?? String(error)}`, "error");
+  } finally {
+    projectFolder.disabled = false;
+  }
+});
+
 
 modelFile.addEventListener("change", () => {
   const file = modelFile.files?.[0];

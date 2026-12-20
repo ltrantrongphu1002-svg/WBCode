@@ -79,7 +79,10 @@
         <label class="field-label" for="task">Nhiệm vụ</label>
         <textarea id="task" rows="4" placeholder="Ví dụ: Phân tích đoạn code, tìm bug, đánh giá bảo mật và đề xuất cách sửa an toàn…"></textarea>
         <label class="field-label" for="project-context">Project context (tùy chọn)</label>
-        <textarea id="project-context" rows="7" placeholder="Dán source code, cấu trúc thư mục hoặc các file quan trọng vào đây. Tính năng quét toàn bộ thư mục dự án sẽ được tích hợp ở giai đoạn sau."></textarea>
+        <textarea id="project-context" rows="7" placeholder="Dán source code hoặc ghi chú dự án; bạn cũng có thể chọn cả thư mục ngay bên dưới."></textarea>
+        <label class="field-label" for="project-folder">Hoặc chọn thư mục dự án trên thiết bị</label>
+        <input id="project-folder" type="file" webkitdirectory directory multiple />
+        <p id="project-folder-status" class="hint">WB Code chỉ đọc tối đa 80 file source, không upload thư mục và tự bỏ qua file nhạy cảm/build artifacts.</p>
 
         <div class="settings-grid team-settings">
           <label>

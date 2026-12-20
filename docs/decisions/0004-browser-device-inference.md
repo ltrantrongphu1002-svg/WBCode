@@ -28,4 +28,4 @@ The browser does not grant a remote backend direct access to the visitor's CPU o
 - WebGPU can improve speed when supported, but actual acceleration depends on the browser, GPU driver, VRAM and model.
 - Single-thread WebAssembly can still run without cross-origin isolation but may be slower; multi-threading requires the hosting headers.
 - The app cannot inspect free RAM reliably or enforce a 1 GiB page-memory ceiling. OOM/browser-tab termination remains possible.
-- The current browser slice requires the user to select one local GGUF file and paste project context. Automatic project-folder scan, repository integration, safe file edits, and shell tools are future work.
+- The browser slice requires the user to select one local GGUF file and can read either pasted context or a bounded, read-only folder snapshot. Git workspace integration, safe file edits, and shell tools remain future work.
