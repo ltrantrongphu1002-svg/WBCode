@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, ensure};
 use project::{ProjectSnapshot, collect_project_snapshot as collect_snapshot};
+pub use wb_agent::AgentRole;
 use wb_agent::{AgentResult, AgentTeam, MAX_CODE_AGENTS};
 use wb_llm::{GenerationOptions, LocalModel};
 
@@ -74,7 +75,7 @@ pub fn run_code_workflow<F>(
     mut on_chunk: F,
 ) -> Result<CodeWorkflowResult>
 where
-    F: FnMut(wb_agent::AgentRole, &str) -> Result<()>,
+    F: FnMut(AgentRole, &str) -> Result<()>,
 {
     ensure!(!task.trim().is_empty(), "coding task must not be empty");
     ensure!(task.chars().count() <= 16_000, "coding task is too long (maximum 16000 characters)");
