@@ -85,7 +85,11 @@ where
     options.validate()?;
 
     let context_tokens = model.info().context_tokens as usize;
-    let source_budget = context_tokens.saturating_mul(2).clamp(2_048, 64 * 1024);
+    ensure!(
+        context_tokens >= 2_048,
+        "the code-agent workflow requires a model context of at least 2048 tokens"
+    );
+    let source_budget = context_tokens.clamp(1_024, 32 * 1024);
     let snapshot: ProjectContext = collect_snapshot(project_root.as_ref(), source_budget)?.into();
     let team = AgentTeam::up_to(options.agent_count)?;
     let mut agent_generation = generation.clone();
