@@ -43,7 +43,11 @@ The runtime also compares the model file and reserve against currently available
 
 **Limitations:** This is a cooperative guard, not an OS-enforced hard cap. Native allocations may spike between samples, memory mapping affects resident pages, and recurrent or non-standard model architectures may not follow the standard F16 KV-cache formula. The estimate is deliberately conservative and must not be represented as a measured guarantee. The exact model/context/hardware combination still requires runtime testing. The automatic policy is intended for a single local user; it is not a multi-tenant quota or isolation mechanism.
 
-## 4. Model distribution and tests
+## 4. Single-model ownership
+
+This crate is the only model-loading and inference backend in WB Code. One `LocalModel` instance is loaded for the application run and reused by every AI capability. Agent roles are prompt/workflow states, while tools, search, and memory supply data or actions; they do not load models. No specialist, embedding, reranker, planner, reviewer, fallback, or per-agent model is permitted. The complete architectural contract is recorded in [ADR 0003](0003-single-model-architecture.md).
+
+## 5. Model distribution and tests
 
 No model weights are bundled, downloaded, or redistributed by WB Code. Users provide a GGUF file and are responsible for its license and permitted use.
 

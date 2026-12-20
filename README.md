@@ -1,24 +1,38 @@
 # WB Code
 
-**Author: WhiteBlack** · **License: MIT** · **Status: Phase 2 — CPU GGUF runtime**
+**Author: WhiteBlack** · **License: MIT** · **Status: Phase 3 — single-model architecture**
 
-WB Code is a private, local-first AI coding agent project written in Rust. The current runtime is designed for one local user and prioritizes using the available machine resources rather than enforcing a small shared-service quota. The actual model context and memory needs are detected at load time; they depend on the GGUF model and the host/container limits.
+WB Code is a private, local-first AI coding agent project written in Rust. It is designed for one local user and prioritizes using the available machine resources rather than enforcing a small shared-service quota. The inference architecture is deliberately **one model only**: one GGUF file, one loaded model instance, and one central inference runtime shared by every AI capability.
 
 Ngôn ngữ mặc định của tài liệu và CLI là tiếng Việt; cấu hình và tài liệu cũng hỗ trợ English.
 
+## The one-model rule
+
+WB Code has one AI brain, not a collection of cooperating models:
+
+- Load exactly one user-selected GGUF model into the central `wb-llm` runtime.
+- All coding, planning, explanation, review, search synthesis, and tool orchestration use that same loaded model.
+- Agent roles are prompt instructions and workflow states, not separate agents with separate model instances.
+- Tools, project memory, AST indexing, and retrieved documents provide data and actions. They do not create or host another AI model.
+- No planner model, coder model, reviewer model, embedding model, reranker model, specialist model, model router, model pool, or automatic model fallback.
+- Do not download, generate, fine-tune, or create additional model files as part of the application.
+- Future inference calls must be routed through the same central runtime. The application must not initialize a second native model backend elsewhere.
+
+The runtime may create a short-lived inference context for a completion because llama.cpp requires one, but that context belongs to the same loaded model; it is not another model. Future UI/agent workflows should queue or reuse this shared model rather than loading model copies to run roles in parallel.
+
 ## Current runtime scope
 
-The foundation and first local inference slice provide a Cargo workspace, validated configuration, structured logging, diagnostics, and a CPU GGUF runtime:
+The foundation and local inference slice provide a Cargo workspace, validated configuration, structured logging, diagnostics, and a CPU GGUF runtime:
 
 - A 15-crate workspace with explicit subsystem boundaries.
 - Strict, versioned `wb.toml` configuration with Vietnamese defaults.
 - `wb doctor` reports platform, logical CPU count, host/container memory and a clearly labelled profile heuristic.
 - `wb config init|show` manages the starter configuration.
-- A CPU-only GGUF runtime based on llama.cpp, with token streaming and generation metrics.
+- One CPU-only GGUF runtime based on llama.cpp, with token streaming and generation metrics.
 - A cooperative memory preflight using model dimensions, an estimated F16 KV cache, available RAM and process RSS sampling.
-- GitHub Actions checks formatting, Clippy, tests, CLI smoke tests, and RustSec advisories.
+- GitHub Actions checks formatting, Clippy, tests, CLI smoke tests, RustSec advisories, and the single-model architecture rule.
 
-The other workspace crates are documented scaffolds. They do not claim to implement inference, agents, indexing, MCP, browser automation, safety policy, TUI, or GUI yet.
+The other workspace crates are documented scaffolds. They are not additional inference engines: `wb-agent` will implement one agent loop over the shared model; `wb-orchestrator` will sequence that loop and its tools. Memory, search, index, MCP, browser, safety, TUI, and GUI components must call through or supply data to that same application flow.
 
 ## Requirements
 
@@ -40,14 +54,14 @@ cargo run -p wb-cli -- config show
 cargo run -p wb-cli -- run --help
 ```
 
-Run a local GGUF model on CPU (download model weights separately and review their license):
+Run the one local GGUF model on CPU (download model weights separately and review their license):
 
 ```sh
-cargo run --release -p wb-cli -- run \\
-  --model ./models/your-model.gguf \\
-  --prompt "Explain this Rust function and suggest improvements." \\
-  --context-tokens 0 \\
-  --max-tokens 0 \\
+cargo run --release -p wb-cli -- run \
+  --model ./models/your-one-model.gguf \
+  --prompt "Explain this Rust function and suggest improvements." \
+  --context-tokens 0 \
+  --max-tokens 0 \
   --memory-budget-mib 0
 ```
 
@@ -56,7 +70,7 @@ The runtime streams decoded UTF-8 chunks to stdout and prints context/RAM/token 
 - `--max-tokens 0`: generate until the model emits EOS or the remaining context is exhausted.
 - `--memory-budget-mib 0`: use currently available system/container memory while keeping 1 GiB of headroom for the OS and other processes.
 
-You can set explicit values larger than the training context only when the model's RoPE/scaling configuration supports it; output quality and stability beyond the trained length are model-dependent. The runtime checks a KV-cache estimate and samples process RSS, but the guard is cooperative rather than an OS hard limit. No weights are bundled or fetched automatically: provide a GGUF file that you are licensed to use.
+You can set explicit values larger than the training context only when the model's RoPE/scaling configuration supports it; output quality and stability beyond the trained length are model-dependent. The runtime checks a KV-cache estimate and samples process RSS, but the guard is cooperative rather than an OS hard limit. No weights are bundled or fetched automatically: provide one GGUF file that you are licensed to use.
 
 Build the executable:
 
@@ -107,22 +121,22 @@ The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds
 | Crate | Responsibility |
 |---|---|
 | `wb-core` | Shared configuration and core types |
-| `wb-llm` | CPU GGUF inference backend, streaming and cooperative memory checks |
-| `wb-agent` | Agent roles and tool-call contracts |
-| `wb-orchestrator` | Scheduling, budgets, and multi-agent flow |
-| `wb-memory` | Working/project/long-term memory |
+| `wb-llm` | The only model loader and inference backend; one shared model runtime |
+| `wb-agent` | One agent loop using the shared model and structured tool calls |
+| `wb-orchestrator` | Single-model workflow sequencing and tool coordination; no model routing |
+| `wb-memory` | Working/project/long-term memory; data store only, no embedding model |
 | `wb-tools` | Sandboxed tools and execution |
-| `wb-search` | DeepSearch and source retrieval |
-| `wb-index` | AST, symbol, and local code index |
+| `wb-search` | Search retrieval and source verification; no search/reranker model |
+| `wb-index` | AST, symbol, and local code index; no embedding model |
 | `wb-mcp` | MCP client/server |
 | `wb-browser` | CDP and document reader |
 | `wb-safety` | Policy engine and permission checks |
-| `wb-eval` | Reproducible coding evaluation |
+| `wb-eval` | Reproducible evaluations of the same configured model |
 | `wb-cli` | `wb` command-line application |
 | `wb-tui` | Terminal interface |
 | `wb-gui` | Desktop interface |
 
-Architectural decisions and dependency sources are recorded in [ADR 0001](docs/decisions/0001-phase-1-foundation.md).
+Architectural decisions and dependency sources are recorded in [ADR 0001](docs/decisions/0001-phase-1-foundation.md), [ADR 0002](docs/decisions/0002-local-gguf-runtime.md), and [ADR 0003](docs/decisions/0003-single-model-architecture.md).
 
 ## Quality checks
 
@@ -130,6 +144,7 @@ Run locally:
 
 ```sh
 cargo fmt --all -- --check
+bash scripts/check-single-model.sh
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo audit
@@ -141,10 +156,9 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 
 - Inference is CPU-only in this phase; CUDA, Metal, Vulkan and RPC backends are not enabled.
 - The memory guard is cooperative and does not enforce a hard RSS ceiling. Auto mode reserves 1 GiB for the OS, but actual native allocations can still spike between RSS samples.
-- No model is bundled or downloaded automatically; users supply a licensed GGUF file.
+- No model is bundled or downloaded automatically; users supply one licensed GGUF file.
 - No official cross-platform native inference build has been validated on Windows/macOS yet.
-- No agent tool execution, sandbox, index/RAG, MCP, or browser integration exists yet.
-- No GUI/TUI is shipped in this phase.
+- The agent loop, tool execution, sandbox, index/RAG, MCP, browser integration, GUI, and TUI are future implementation phases.
 - Linux CI is not a substitute for Windows/macOS build tests.
 
 Do not interpret the memory estimate as a guarantee that every GGUF model will fit. Test the exact model, context size and target machine before relying on its resource profile. Context beyond the model's trained length requires suitable RoPE/scaling support and may reduce output quality.

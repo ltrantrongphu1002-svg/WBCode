@@ -24,6 +24,9 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
+      - name: Enforce one-model architecture
+        run: bash scripts/check-single-model.sh
+
       - name: Install native GGUF build dependencies
         run: |
           sudo apt-get update
