@@ -78,7 +78,10 @@ where
     F: FnMut(AgentRole, &str) -> Result<()>,
 {
     ensure!(!task.trim().is_empty(), "coding task must not be empty");
-    ensure!(task.chars().count() <= 16_000, "coding task is too long (maximum 16000 characters)");
+    ensure!(
+        task.chars().count() <= 16_000,
+        "coding task is too long (maximum 16000 characters)"
+    );
     options.validate()?;
 
     let context_tokens = model.info().context_tokens as usize;
