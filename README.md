@@ -57,11 +57,11 @@ cargo run -p wb-cli -- run --help
 Run the one local GGUF model on CPU (download model weights separately and review their license):
 
 ```sh
-cargo run --release -p wb-cli -- run \\\
-  --model ./models/your-one-model.gguf \\\
-  --prompt "Explain this Rust function and suggest improvements." \\\
-  --context-tokens 0 \\\
-  --max-tokens 0 \\\
+cargo run --release -p wb-cli -- run \
+  --model ./models/your-one-model.gguf \
+  --prompt "Explain this Rust function and suggest improvements." \
+  --context-tokens 0 \
+  --max-tokens 0 \
   --memory-budget-mib 0
 ```
 
