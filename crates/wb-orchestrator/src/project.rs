@@ -1,0 +1,271 @@
+//! Deterministic, read-only source snapshot collection for coding tasks.
+
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, ensure};
+
+const MAX_FILES: usize = 80;
+const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_FILE_CHARS: usize = 12_000;
+const MAX_DEPTH: usize = 10;
+
+const IGNORED_DIRS: &[&str] = &[
+    ".git", "target", "node_modules", "dist", "build", "out", "vendor",
+    "third_party", ".venv", "venv", "__pycache__", ".next", ".nuxt",
+    ".cache", "coverage", "Pods", ".idea",
+];
+
+const INCLUDED_NAMES: &[&str] = &[
+    "Cargo.toml", "Cargo.lock", "package.json", "tsconfig.json",
+    "pyproject.toml", "requirements.txt", "Makefile", "Dockerfile",
+    ".gitignore", ".editorconfig",
+];
+
+const INCLUDED_EXTENSIONS: &[&str] = &[
+    "rs", "toml", "json", "yaml", "yml", "md", "ts", "tsx", "js", "jsx",
+    "mjs", "c", "h", "cc", "cpp", "hpp", "py", "go", "java", "kt", "swift",
+    "cs", "php", "rb", "sh", "sql", "html", "css", "scss", "vue", "svelte",
+];
+
+#[derive(Debug, Clone)]
+pub(crate) struct ProjectSnapshot {
+    pub root: PathBuf,
+    pub files_included: usize,
+    pub bytes_included: usize,
+    pub truncated: bool,
+    pub content: String,
+}
+
+struct Collector {
+    files: Vec<PathBuf>,
+    truncated: bool,
+}
+
+impl Collector {
+    fn walk(&mut self, directory: &Path, depth: usize) -> Result<()> {
+        if depth > MAX_DEPTH {
+            self.truncated = true;
+            return Ok(());
+        }
+
+        let mut entries = fs::read_dir(directory)
+            .with_context(|| format!("cannot list project directory {}", directory.display()))?
+            .collect::<std::io::Result<Vec<_>>>()
+            .with_context(|| format!("cannot read entries in {}", directory.display()))?;
+        entries.sort_by_key(|entry| entry.file_name());
+
+        for entry in entries {
+            if self.files.len() >= MAX_FILES {
+                self.truncated = true;
+                break;
+            }
+
+            let path = entry.path();
+            let file_type = entry.file_type()
+                .with_context(|| format!("cannot inspect {}", path.display()))?;
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if IGNORED_DIRS.contains(&name.as_ref()) {
+                    continue;
+                }
+                self.walk(&path, depth + 1)?;
+            } else if file_type.is_file() && should_include(&path) {
+                self.files.push(path);
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn collect_project_snapshot(root: &Path, max_total_bytes: usize) -> Result<ProjectSnapshot> {
+    let canonical_root = root.canonicalize()
+        .with_context(|| format!("project path does not exist: {}", root.display()))?;
+    ensure!(canonical_root.is_dir(), "project path is not a directory");
+
+    let mut collector = Collector {
+        files: Vec::new(),
+        truncated: false,
+    };
+    collector.walk(&canonical_root, 0)?;
+
+    let mut content = String::new();
+    let mut bytes_included = 0usize;
+    let mut files_included = 0usize;
+
+    for path in collector.files {
+        let metadata = match fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                collector.truncated = true;
+                continue;
+            }
+        };
+        if metadata.len() > MAX_FILE_BYTES {
+            collector.truncated = true;
+            continue;
+        }
+
+        let file = match File::open(&path) {
+            Ok(file) => file,
+            Err(_) => {
+                collector.truncated = true;
+                continue;
+            }
+        };
+        let mut raw = Vec::with_capacity(metadata.len() as usize);
+        file.take(MAX_FILE_BYTES + 1).read_to_end(&mut raw)
+            .with_context(|| format!("cannot read project file {}", path.display()))?;
+        if raw.contains(&0) {
+            continue;
+        }
+        let source = match String::from_utf8(raw) {
+            Ok(source) => source,
+            Err(_) => continue,
+        };
+        let relative = path.strip_prefix(&canonical_root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let remaining = max_total_bytes.saturating_sub(bytes_included);
+        if remaining < 128 {
+            collector.truncated = true;
+            break;
+        }
+
+        let mut excerpt = take_utf8_bytes(&source, remaining.min(MAX_FILE_CHARS * 4));
+        if source.chars().count() > MAX_FILE_CHARS {
+            excerpt = source.chars().take(MAX_FILE_CHARS).collect();
+            if excerpt.len() > remaining {
+                excerpt = take_utf8_bytes(&excerpt, remaining);
+            }
+            collector.truncated = true;
+            excerpt.push_str("\n[FILE TRUNCATED: per-file source limit]\n");
+        } else if source.len() > remaining {
+            collector.truncated = true;
+            excerpt.push_str("\n[FILE TRUNCATED: project context budget]\n");
+        }
+
+        if excerpt.is_empty() {
+            continue;
+        }
+        let separator = format!("\n\n===== FILE: {relative} =====\n");
+        let separator_len = separator.len();
+        if bytes_included.saturating_add(separator_len).saturating_add(excerpt.len()) > max_total_bytes {
+            let allowed = max_total_bytes.saturating_sub(bytes_included + separator_len);
+            excerpt = take_utf8_bytes(&excerpt, allowed);
+            collector.truncated = true;
+        }
+        if excerpt.is_empty() {
+            break;
+        }
+
+        content.push_str(&separator);
+        content.push_str(&excerpt);
+        bytes_included = bytes_included.saturating_add(separator_len + excerpt.len());
+        files_included += 1;
+
+        if bytes_included >= max_total_bytes {
+            collector.truncated = true;
+            break;
+        }
+    }
+
+    Ok(ProjectSnapshot {
+        root: canonical_root,
+        files_included,
+        bytes_included,
+        truncated: collector.truncated,
+        content,
+    })
+}
+
+fn take_utf8_bytes(value: &str, max_bytes: usize) -> String {
+    let mut output = String::new();
+    for character in value.chars() {
+        if output.len().saturating_add(character.len_utf8()) > max_bytes {
+            break;
+        }
+        output.push(character);
+    }
+    output
+}
+
+fn should_include(path: &Path) -> bool {
+    if path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| INCLUDED_NAMES.contains(&name))
+    {
+        return true;
+    }
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| INCLUDED_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_root() -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock should be valid")
+            .as_nanos();
+        std::env::temp_dir().join(format!("wb-code-snapshot-{}-{nonce}", std::process::id()))
+    }
+
+    #[test]
+    fn snapshot_includes_source_and_skips_build_artifacts() {
+        let root = temp_root();
+        fs::create_dir_all(root.join("src")).expect("src should be created");
+        fs::create_dir_all(root.join("target")).expect("target should be created");
+        fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").expect("manifest should be written");
+        fs::write(root.join("src/main.rs"), "fn main() {}\n").expect("source should be written");
+        fs::write(root.join("target/ignored.rs"), "this must be ignored").expect("target file should be written");
+
+        let snapshot = collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
+        assert!(snapshot.content.contains("Cargo.toml"));
+        assert!(snapshot.content.contains("src/main.rs"));
+        assert!(!snapshot.content.contains("ignored.rs"));
+        assert_eq!(snapshot.files_included, 2);
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn snapshot_rejects_non_directory_roots() {
+        let root = temp_root();
+        fs::create_dir_all(&root).expect("temp directory should be created");
+        let file = root.join("file.rs");
+        fs::write(&file, "fn main() {}").expect("file should be written");
+        assert!(collect_project_snapshot(&file, 8 * 1024).is_err());
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn snapshot_has_deterministic_file_order() {
+        let root = temp_root();
+        fs::create_dir_all(&root).expect("temp directory should be created");
+        fs::write(root.join("z.rs"), "z").expect("file should be written");
+        fs::write(root.join("a.rs"), "a").expect("file should be written");
+        let snapshot = collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
+        assert!(snapshot.content.find("a.rs").unwrap() < snapshot.content.find("z.rs").unwrap());
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn snapshot_never_exceeds_requested_utf8_byte_budget() {
+        let root = temp_root();
+        fs::create_dir_all(&root).expect("temp directory should be created");
+        fs::write(root.join("source.rs"), "é".repeat(2_000)).expect("file should be written");
+        let snapshot = collect_project_snapshot(&root, 512).expect("snapshot should be collected");
+        assert!(snapshot.bytes_included <= 512);
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+}
