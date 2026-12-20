@@ -51,6 +51,6 @@ The repository's `scripts/check-single-model.sh` checks that native model-runtim
 ## Consequences for future phases
 
 - Add capability through tools, retrieval, prompt templates, structured output, and memory—not by adding more models.
-- Keep one central inference service shared by CLI, GUI, TUI, and the single agent loop.
+- Keep one central inference service shared by CLI, GUI, TUI, and the five-role coding-agent team.
 - Use a single request queue or mutex around mutable inference state where needed; do not duplicate model weights to obtain concurrency.
 - Benchmark the exact user-provided model and hardware. Do not claim that context length or memory use is unlimited.
