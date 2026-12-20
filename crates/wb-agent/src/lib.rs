@@ -132,9 +132,8 @@ impl AgentTeam {
         ensure!(!task.trim().is_empty(), "coding task must not be empty");
 
         let mut results = Vec::with_capacity(self.roles.len());
-        let context_handoff_budget = ((model.info().context_tokens as usize) / 2)
-            .min(MAX_HANDOFF_CHARS)
-            .max(512);
+        let context_handoff_budget = ((model.info().context_tokens as usize) / 4)
+            .clamp(256, MAX_HANDOFF_CHARS);
         for role in &self.roles {
             let handoff = build_handoff(&results, context_handoff_budget);
             let prompt = build_prompt(*role, task, project_context, &handoff);
