@@ -7,11 +7,12 @@
 
 mod project;
 
+use std::path::{Path, PathBuf};
+
 use anyhow::{Result, ensure};
-use project::{ProjectSnapshot, collect_project_snapshot};
+use project::{ProjectSnapshot, collect_project_snapshot as collect_snapshot};
 use wb_agent::{AgentResult, AgentTeam, MAX_CODE_AGENTS};
 use wb_llm::{GenerationOptions, LocalModel};
-use std::path::{Path, PathBuf};
 
 /// Workflow limits for the local single-model coding team.
 #[derive(Debug, Clone)]
@@ -76,9 +77,12 @@ where
     F: FnMut(wb_agent::AgentRole, &str) -> Result<()>,
 {
     ensure!(!task.trim().is_empty(), "coding task must not be empty");
+    ensure!(task.chars().count() <= 16_000, "coding task is too long (maximum 16000 characters)");
     options.validate()?;
 
-    let snapshot = collect_project_snapshot(project_root.as_ref())?;
+    let context_tokens = model.info().context_tokens as usize;
+    let source_budget = context_tokens.saturating_mul(2).clamp(2_048, 64 * 1024);
+    let snapshot: ProjectContext = collect_snapshot(project_root.as_ref(), source_budget)?.into();
     let team = AgentTeam::up_to(options.agent_count)?;
     let mut agent_generation = generation.clone();
     agent_generation.max_tokens = options.max_tokens_per_agent;
@@ -116,8 +120,4 @@ impl From<ProjectSnapshot> for ProjectContext {
             content: snapshot.content,
         }
     }
-}
-
-fn collect_project_snapshot(root: &Path) -> Result<ProjectContext> {
-    Ok(collect_project_snapshot(root)?.into())
 }
