@@ -181,3 +181,29 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 - Linux CI is not a substitute for Windows/macOS build tests.
 
 Do not interpret the memory estimate as a guarantee that every GGUF model will fit. Test the exact model, context size and target machine before relying on its resource profile. Context beyond the model's trained length requires suitable RoPE/scaling support and may reduce output quality.
+
+
+## Browser-local inference (Phase 4)
+
+WB Code is adding an optional browser runtime under [web/](web/). It loads one user-selected GGUF file locally and runs inference in the browser through `@wllama/wllama` (llama.cpp WebAssembly, with WebGPU when available). The browser inference library runs its model worker separately from the UI; up to five coding roles are executed sequentially through that one loaded model instance.
+
+The browser path does not upload model weights or prompts to an AI server. It is a separate runtime target from the existing native Rust CLI: one runtime is loaded per active application session, never one model per role. The browser path currently accepts a local GGUF file and optional pasted project context; automatic project-folder scanning and write-capable coding tools are not included yet.
+
+The requested additional **1024 MiB (~1 GiB) RAM allowance** is treated as a soft resource target. Browsers do not expose a reliable free-RAM reading or a hard per-page RAM quota, so WB Code cannot guarantee or reserve that amount. Model loading can still fail or the browser may terminate a tab when the device is under memory pressure. Keep the OS and other applications' headroom in mind.
+
+Run the browser app locally:
+
+```sh
+cd web
+npm install
+npm run dev
+```
+
+Build and test it:
+
+```sh
+npm test
+npm run build
+```
+
+See [web/README.md](web/README.md) and [ADR 0004](docs/decisions/0004-browser-device-inference.md) for deployment headers, memory limits, privacy, and browser-runtime behavior.

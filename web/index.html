@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#10131b" />
+    <meta name="description" content="WB Code browser-local AI coding runtime. Your GGUF model stays on your device." />
+    <title>WB Code — Browser Runtime</title>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="WB Code home">
+          <span class="brand-mark">WB</span>
+          <span><strong>WB Code</strong><small>Browser Runtime · Phase 4</small></span>
+        </a>
+        <span class="privacy-pill"><span></span> Local inference</span>
+      </header>
+
+      <section class="hero">
+        <p class="eyebrow">ONE MODEL · UP TO FIVE CODE ROLES</p>
+        <h1>AI chạy trên <span>thiết bị của bạn.</span></h1>
+        <p class="hero-copy">WB Code dùng CPU/RAM của thiết bị đang mở trang web. WebGPU được tận dụng khi có hỗ trợ. Model GGUF và prompt không cần gửi lên máy chủ AI.</p>
+      </section>
+
+      <section class="panel">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">01 / MODEL</p>
+            <h2>Nạp model GGUF</h2>
+          </div>
+          <span id="model-state" class="state-badge">Chưa nạp</span>
+        </div>
+
+        <label class="field-label" for="model-file">Chọn một file GGUF trên thiết bị</label>
+        <input id="model-file" type="file" accept=".gguf,application/octet-stream" />
+        <p id="model-file-meta" class="hint">File được đọc trong trình duyệt. WB Code không upload model lên server.</p>
+
+        <div class="settings-grid">
+          <label>
+            <span class="field-label">Context tokens</span>
+            <select id="context-tokens">
+              <option value="1024">1.024</option>
+              <option value="2048">2.048</option>
+              <option value="4096" selected>4.096</option>
+              <option value="8192">8.192</option>
+            </select>
+          </label>
+          <label>
+            <span class="field-label">CPU threads</span>
+            <input id="cpu-threads" type="number" min="1" max="8" value="4" />
+          </label>
+          <label class="toggle-field">
+            <input id="use-webgpu" type="checkbox" checked />
+            <span><strong>Ưu tiên WebGPU</strong><small>CPU vẫn là đường chạy dự phòng</small></span>
+          </label>
+        </div>
+
+        <div class="resource-strip">
+          <div><span class="resource-icon">＋</span><span><strong>+1024 MiB (~1 GiB)</strong><small>Ngân sách RAM bổ sung mục tiêu</small></span></div>
+          <p id="device-profile">Đang đọc khả năng thiết bị…</p>
+        </div>
+        <p class="warning-note">Đây là mục tiêu tài nguyên mềm, không phải RAM được cấp phát hoặc giới hạn cứng. Trình duyệt không cho WB Code biết chính xác RAM trống của máy.</p>
+
+        <div class="actions">
+          <button id="load-model" class="button primary">Nạp model vào thiết bị</button>
+          <button id="unload-model" class="button secondary" disabled>Giải phóng model</button>
+        </div>
+        <p id="load-status" class="status-line" role="status" aria-live="polite">Chưa có model nào được nạp.</p>
+      </section>
+
+      <section class="panel">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">02 / CODE TEAM</p>
+            <h2>Giao nhiệm vụ cho WB Code</h2>
+          </div>
+          <span class="state-badge">Tuần tự · dùng chung model</span>
+        </div>
+        <label class="field-label" for="task">Nhiệm vụ</label>
+        <textarea id="task" rows="4" placeholder="Ví dụ: Phân tích đoạn code, tìm bug, đánh giá bảo mật và đề xuất cách sửa an toàn…"></textarea>
+        <label class="field-label" for="project-context">Project context (tùy chọn)</label>
+        <textarea id="project-context" rows="7" placeholder="Dán source code, cấu trúc thư mục hoặc các file quan trọng vào đây. Tính năng quét toàn bộ thư mục dự án sẽ được tích hợp ở giai đoạn sau."></textarea>
+
+        <div class="settings-grid team-settings">
+          <label>
+            <span class="field-label">Số vai trò AI (tối đa 5)</span>
+            <select id="agent-count">
+              <option value="1">1 vai trò</option>
+              <option value="2">2 vai trò</option>
+              <option value="3">3 vai trò</option>
+              <option value="4">4 vai trò</option>
+              <option value="5" selected>5 vai trò</option>
+            </select>
+          </label>
+          <label>
+            <span class="field-label">Tokens tối đa / vai trò</span>
+            <select id="max-tokens">
+              <option value="256">256</option>
+              <option value="512">512</option>
+              <option value="1024" selected>1.024</option>
+              <option value="1536">1.536</option>
+            </select>
+          </label>
+        </div>
+
+        <button id="run-task" class="button primary wide" disabled>Chạy đội Coding Agents</button>
+        <p class="hint">Các vai trò chạy lần lượt trên cùng một model: Architect → Analyst → Implementer → Reviewer → Verifier. Không tạo model phụ và không tự ý sửa file.</p>
+      </section>
+
+      <section class="panel results-panel">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">03 / OUTPUT</p>
+            <h2>Kết quả phân tích</h2>
+          </div>
+          <span id="run-state" class="state-badge">Chờ nhiệm vụ</span>
+        </div>
+        <div id="results" class="results" aria-live="polite">
+          <p class="empty-state">Nạp model, nhập nhiệm vụ rồi chạy đội AI. Kết quả từng vai trò sẽ xuất hiện tại đây.</p>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span>WB Code · Single-model architecture</span>
+        <span>Inference on your device · No hosted AI compute</span>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
