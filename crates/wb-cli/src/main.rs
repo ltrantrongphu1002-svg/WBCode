@@ -298,6 +298,7 @@ fn run_code_task(
     runtime_options: RuntimeOptions,
     generation_options: GenerationOptions,
 ) -> Result<()> {
+    workflow_options.validate()?;
     eprintln!("Đang nạp đúng một model GGUF trên CPU: {}", model_path.display());
     let mut model = LocalModel::load(&model_path, runtime_options)?;
     let info = model.info();
