@@ -299,7 +299,10 @@ fn run_code_task(
     generation_options: GenerationOptions,
 ) -> Result<()> {
     workflow_options.validate()?;
-    eprintln!("Đang nạp đúng một model GGUF trên CPU: {}", model_path.display());
+    eprintln!(
+        "Đang nạp đúng một model GGUF trên CPU: {}",
+        model_path.display()
+    );
     let mut model = LocalModel::load(&model_path, runtime_options)?;
     let info = model.info();
 
@@ -342,7 +345,11 @@ fn run_code_task(
         "Project snapshot: {} files | {} KiB{}",
         result.snapshot.files_included,
         result.snapshot.bytes_included / 1024,
-        if result.snapshot.truncated { " | truncated to fit context budget" } else { "" }
+        if result.snapshot.truncated {
+            " | truncated to fit context budget"
+        } else {
+            ""
+        }
     );
     for agent in &result.agent_results {
         eprintln!(
