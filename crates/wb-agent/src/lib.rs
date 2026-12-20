@@ -11,9 +11,7 @@ use wb_llm::{GenerationOptions, GenerationStats, LocalModel};
 
 /// Maximum number of logical coding agents in one workflow.
 pub const MAX_CODE_AGENTS: usize = 5;
-/// Maximum amount of prior agent output carried into later prompts.
 const MAX_HANDOFF_CHARS: usize = 8_000;
-/// Per-agent output retained in the handoff to later agents.
 const MAX_OUTPUT_CHARS_PER_HANDOFF: usize = 1_800;
 
 /// Specialized coding roles. They all use the same loaded model.
@@ -134,8 +132,11 @@ impl AgentTeam {
         ensure!(!task.trim().is_empty(), "coding task must not be empty");
 
         let mut results = Vec::with_capacity(self.roles.len());
+        let context_handoff_budget = ((model.info().context_tokens as usize) / 2)
+            .min(MAX_HANDOFF_CHARS)
+            .max(512);
         for role in &self.roles {
-            let handoff = build_handoff(&results);
+            let handoff = build_handoff(&results, context_handoff_budget);
             let prompt = build_prompt(*role, task, project_context, &handoff);
             let mut output = String::new();
 
@@ -228,17 +229,17 @@ If a heading has no supported content, say so rather than fabricate it.
     )
 }
 
-fn build_handoff(results: &[AgentResult]) -> String {
+fn build_handoff(results: &[AgentResult], max_chars: usize) -> String {
     if results.is_empty() {
         return String::new();
     }
 
     let mut handoff = String::new();
     for result in results {
-        if handoff.len() >= MAX_HANDOFF_CHARS {
+        if handoff.chars().count() >= max_chars {
             break;
         }
-        let remaining = MAX_HANDOFF_CHARS - handoff.len();
+        let remaining = max_chars.saturating_sub(handoff.chars().count());
         let excerpt = truncate_chars(&result.output, MAX_OUTPUT_CHARS_PER_HANDOFF.min(remaining));
         if excerpt.is_empty() {
             continue;
@@ -295,9 +296,7 @@ mod tests {
 
     #[test]
     fn team_rejects_duplicate_roles() {
-        assert!(
-            AgentTeam::from_roles(vec![AgentRole::Reviewer, AgentRole::Reviewer]).is_err()
-        );
+        assert!(AgentTeam::from_roles(vec![AgentRole::Reviewer, AgentRole::Reviewer]).is_err());
     }
 
     #[test]
