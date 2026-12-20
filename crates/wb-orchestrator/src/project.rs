@@ -18,7 +18,7 @@ const IGNORED_DIRS: &[&str] = &[
 ];
 
 const INCLUDED_NAMES: &[&str] = &[
-    "Cargo.toml", "Cargo.lock", "package.json", "tsconfig.json",
+    "Cargo.toml", "package.json", "tsconfig.json",
     "pyproject.toml", "requirements.txt", "Makefile", "Dockerfile",
     ".gitignore", ".editorconfig",
 ];
@@ -93,6 +93,11 @@ pub(crate) fn collect_project_snapshot(root: &Path, max_total_bytes: usize) -> R
         truncated: false,
     };
     collector.walk(&canonical_root, 0)?;
+    collector.files.sort_by(|left, right| {
+        file_priority(left)
+            .cmp(&file_priority(right))
+            .then_with(|| left.cmp(right))
+    });
 
     let mut content = String::new();
     let mut bytes_included = 0usize;
@@ -196,6 +201,27 @@ fn take_utf8_bytes(value: &str, max_bytes: usize) -> String {
     output
 }
 
+
+fn file_priority(path: &Path) -> u8 {
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    if matches!(
+        name,
+        "Cargo.toml" | "package.json" | "tsconfig.json" | "pyproject.toml"
+            | "requirements.txt" | "Makefile" | "Dockerfile"
+    ) {
+        return 0;
+    }
+
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some("rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "c" | "h" | "cc" | "cpp"
+            | "hpp" | "py" | "go" | "java" | "kt" | "swift" | "cs" | "php" | "rb"
+            | "sh" | "sql" | "vue" | "svelte") => 1,
+        Some("toml" | "json" | "yaml" | "yml" | "html" | "css" | "scss") => 2,
+        Some("md") => 3,
+        _ => 4,
+    }
+}
+
 fn should_include(path: &Path) -> bool {
     if path.file_name()
         .and_then(|name| name.to_str())
@@ -229,13 +255,21 @@ mod tests {
         fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").expect("manifest should be written");
         fs::write(root.join("src/main.rs"), "fn main() {}\n").expect("source should be written");
         fs::write(root.join("target/ignored.rs"), "this must be ignored").expect("target file should be written");
+        fs::write(root.join("Cargo.lock"), "large dependency lock data").expect("lockfile should be written");
 
         let snapshot = collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
         assert!(snapshot.content.contains("Cargo.toml"));
         assert!(snapshot.content.contains("src/main.rs"));
         assert!(!snapshot.content.contains("ignored.rs"));
+        assert!(!snapshot.content.contains("Cargo.lock"));
         assert_eq!(snapshot.files_included, 2);
         fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn source_code_is_prioritized_before_readme_and_docs() {
+        assert!(file_priority(Path::new("README.md")) > file_priority(Path::new("src/main.rs")));
+        assert_eq!(file_priority(Path::new("Cargo.toml")), 0);
     }
 
     #[test]
