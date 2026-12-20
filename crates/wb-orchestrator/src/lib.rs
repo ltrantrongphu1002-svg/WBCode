@@ -34,7 +34,7 @@ impl Default for CodeWorkflowOptions {
 }
 
 impl CodeWorkflowOptions {
-    fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         ensure!(
             (1..=MAX_CODE_AGENTS).contains(&self.agent_count),
             "agent count must be between 1 and {MAX_CODE_AGENTS}"
