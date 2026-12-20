@@ -1,0 +1,38 @@
+name: Browser runtime quality checks
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: Test and build browser runtime
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install browser runtime dependencies
+        working-directory: web
+        run: npm install --no-audit --no-fund
+
+      - name: Run browser logic tests
+        working-directory: web
+        run: npm test
+
+      - name: Build browser runtime
+        working-directory: web
+        run: npm run build

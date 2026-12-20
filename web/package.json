@@ -1,0 +1,19 @@
+{
+  "name": "wbcode-browser-runtime",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@wllama/wllama": "4.0.0",
+    "@wllama/wllama-compat": "4.0.0"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0"
+  }
+}

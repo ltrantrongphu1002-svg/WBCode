@@ -1,6 +1,6 @@
 # WB Code
 
-**Author: WhiteBlack** · **License: MIT** · **Status: Phase 3 — one model, up to five code agents**
+**Author: WhiteBlack** · **License: MIT** · **Status: Phase 4 — browser-local inference, one model, up to five code agents**
 
 WB Code is a private, local-first AI coding agent project written in Rust. It is designed for one local user and prioritizes using the available machine resources rather than enforcing a small shared-service quota. The inference architecture is deliberately **one model only**: one GGUF file, one loaded model instance, and one central inference runtime shared by every AI capability.
 
@@ -22,7 +22,7 @@ The runtime may create a short-lived inference context for a completion because 
 
 ## Current runtime scope
 
-The foundation and local inference slice provide a Cargo workspace, validated configuration, structured logging, diagnostics, and a CPU GGUF runtime:
+The native foundation provides a Cargo workspace, validated configuration, structured logging, diagnostics, and a CPU GGUF runtime:
 
 - A 15-crate workspace with explicit subsystem boundaries.
 - Strict, versioned `wb.toml` configuration with Vietnamese defaults.
@@ -32,7 +32,7 @@ The foundation and local inference slice provide a Cargo workspace, validated co
 - A cooperative memory preflight using model dimensions, an estimated F16 KV cache, available RAM and process RSS sampling.
 - GitHub Actions checks formatting, Clippy, tests, CLI smoke tests, RustSec advisories, and the single-model architecture rule.
 
-The other workspace crates are documented scaffolds. They are not additional inference engines: `wb-agent` will implement one agent loop over the shared model; `wb-orchestrator` will sequence that loop and its tools. Memory, search, index, MCP, browser, safety, TUI, and GUI components must call through or supply data to that same application flow.
+The other workspace crates provide subsystem boundaries; several integrations remain scaffolds. `wb-agent` and `wb-orchestrator` now implement the native five-role coding workflow over one model. The optional browser runtime lives under `web/` and is a separate platform implementation of the same one-model rule.
 
 ## Requirements
 
@@ -173,11 +173,37 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 
 ## Current limitations
 
-- Inference is CPU-only in this phase; CUDA, Metal, Vulkan and RPC backends are not enabled.
+- The native Rust GGUF runtime is CPU-only; CUDA, Metal, Vulkan and RPC backends are not enabled. The optional browser runtime uses WebAssembly and WebGPU where available.
 - The memory guard is cooperative and does not enforce a hard RSS ceiling. Auto mode reserves 1 GiB for the OS, but actual native allocations can still spike between RSS samples.
 - No model is bundled or downloaded automatically; users supply one licensed GGUF file.
 - No official cross-platform native inference build has been validated on Windows/macOS yet.
-- Autonomous file editing, sandboxed command execution, index/RAG, MCP, browser integration, GUI, and TUI remain future implementation phases.
+- Browser Git workspace integration, sandboxed command execution, automatic file editing, index/RAG, MCP, native GUI, and TUI remain future implementation phases.
 - Linux CI is not a substitute for Windows/macOS build tests.
 
 Do not interpret the memory estimate as a guarantee that every GGUF model will fit. Test the exact model, context size and target machine before relying on its resource profile. Context beyond the model's trained length requires suitable RoPE/scaling support and may reduce output quality.
+
+
+## Browser-local inference (Phase 4)
+
+WB Code is adding an optional browser runtime under [web/](web/). It loads one user-selected GGUF file locally and runs inference in the browser through `@wllama/wllama` (llama.cpp WebAssembly, with WebGPU when available). The browser inference library runs its model worker separately from the UI; up to five coding roles are executed sequentially through that one loaded model instance.
+
+The browser path does not upload model weights or prompts to an AI server. It is a separate runtime target from the existing native Rust CLI: one runtime is loaded per active application session, never one model per role. The browser path currently accepts a local GGUF file and optional pasted project context; automatic project-folder scanning and write-capable coding tools are not included yet.
+
+The requested additional **1024 MiB (~1 GiB) RAM allowance** is treated as a soft resource target. Browsers do not expose a reliable free-RAM reading or a hard per-page RAM quota, so WB Code cannot guarantee or reserve that amount. Model loading can still fail or the browser may terminate a tab when the device is under memory pressure. Keep the OS and other applications' headroom in mind.
+
+Run the browser app locally:
+
+```sh
+cd web
+npm install
+npm run dev
+```
+
+Build and test it:
+
+```sh
+npm test
+npm run build
+```
+
+See [web/README.md](web/README.md) and [ADR 0004](docs/decisions/0004-browser-device-inference.md) for deployment headers, memory limits, privacy, and browser-runtime behavior.
