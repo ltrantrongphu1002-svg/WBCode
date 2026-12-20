@@ -49,3 +49,13 @@ export function validateContextTokens(value) {
   }
   return tokens;
 }
+
+export async function hasWebGpuAdapter(environment = globalThis.navigator) {
+  const gpu = environment?.gpu;
+  if (!gpu || typeof gpu.requestAdapter !== "function") return false;
+  try {
+    return Boolean(await gpu.requestAdapter());
+  } catch {
+    return false;
+  }
+}

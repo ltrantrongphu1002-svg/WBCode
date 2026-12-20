@@ -6,7 +6,7 @@ This is the first browser-local inference slice for WB Code. It is deliberately 
 
 - Runs one user-selected GGUF model locally in the browser using `@wllama/wllama` 4.0.0.
 - Uses the library's worker-based inference runtime; the browser UI remains responsive while inference runs.
-- Uses WebGPU when enabled and supported by the browser; CPU/WebAssembly is the fallback path.
+- Probes for a real WebGPU adapter before loading; when WebGPU is unavailable or disabled, it explicitly selects CPU/WebAssembly.
 - Executes up to five coding roles sequentially through the same loaded runtime instance.
 - Keeps the selected model file and prompts in the browser; there is no AI inference server and no model upload.
 - Applies a 1024 MiB (~1 GiB) soft additional RAM allowance as a resource target, not a hard limit.

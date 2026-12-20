@@ -99,7 +99,7 @@ loadButton.addEventListener("click", async () => {
       : "";
     setStatus(
       loadStatus,
-      `Đã nạp ${info.modelName} · ${info.layers ?? "?"} layers · ${info.contextTokens.toLocaleString("vi-VN")} context${trained}. Model vẫn ở trên thiết bị.`,
+      `Đã nạp ${info.modelName} · ${info.layers ?? "?"} layers · ${info.contextTokens.toLocaleString("vi-VN")} context · ${info.inferenceDevice}${trained}. Model vẫn ở trên thiết bị.`,
       "success"
     );
     setModelControls(true);

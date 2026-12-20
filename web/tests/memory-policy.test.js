@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   EXTRA_RAM_BUDGET_MIB,
   getBrowserResourcePlan,
+  hasWebGpuAdapter,
   validateContextTokens,
   validateModelFile
 } from "../src/memory-policy.js";
@@ -35,4 +36,18 @@ test("model and context validation reject unsafe inputs", () => {
   assert.equal(validateContextTokens(4096), 4096);
   assert.throws(() => validateContextTokens(1024), /Context phải là số nguyên/);
   assert.throws(() => validateContextTokens(16384), /Context phải là số nguyên/);
+});
+
+test("WebGPU detection safely falls back when the browser exposes no GPU API", async () => {
+  assert.equal(await hasWebGpuAdapter({}), false);
+});
+
+test("WebGPU detection handles a missing adapter and request errors", async () => {
+  assert.equal(await hasWebGpuAdapter({ gpu: { requestAdapter: async () => null } }), false);
+  assert.equal(await hasWebGpuAdapter({ gpu: { requestAdapter: async () => { throw new Error("blocked"); } } }), false);
+});
+
+test("WebGPU detection accepts an available adapter", async () => {
+  const adapter = {};
+  assert.equal(await hasWebGpuAdapter({ gpu: { requestAdapter: async () => adapter } }), true);
 });

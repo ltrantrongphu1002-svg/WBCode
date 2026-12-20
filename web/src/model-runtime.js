@@ -2,7 +2,7 @@ import { LoggerWithoutDebug, Wllama } from "@wllama/wllama";
 import wasmUrl from "@wllama/wllama/esm/wasm/wllama.wasm?url";
 import compatWasmUrl from "@wllama/wllama-compat/wasm/wllama.wasm?url";
 
-import { validateContextTokens, validateModelFile } from "./memory-policy.js";
+import { hasWebGpuAdapter, validateContextTokens, validateModelFile } from "./memory-policy.js";
 
 export class BrowserModelRuntime {
   #engine = null;
@@ -38,6 +38,9 @@ export class BrowserModelRuntime {
       throw new RangeError("CPU threads phải nằm trong khoảng 1–8.");
     }
 
+    // Wllama enables WebGPU automatically. Probe for an actual adapter first;
+    // unsupported/blocked browsers explicitly select the CPU/WebAssembly path.
+    const webGpuEnabled = Boolean(useWebGpu && await hasWebGpuAdapter());
     const engine = new Wllama(
       { default: wasmUrl },
       { logger: LoggerWithoutDebug }
@@ -48,9 +51,9 @@ export class BrowserModelRuntime {
       n_ctx: nCtx,
       n_threads: threads,
       n_parallel: 1,
-      jinja: true
+      jinja: true,
+      n_gpu_layers: webGpuEnabled ? -1 : 0
     };
-    if (!useWebGpu) loadParams.n_gpu_layers = 0;
 
     this.#busy = true;
     try {
@@ -65,6 +68,8 @@ export class BrowserModelRuntime {
         layers: Number(info.n_layer) || null,
         threads,
         webGpuRequested: Boolean(useWebGpu),
+        webGpuEnabled,
+        inferenceDevice: webGpuEnabled ? "WebGPU + CPU/WebAssembly" : "CPU/WebAssembly",
         modelName: file.name,
         modelBytes: file.size
       };
