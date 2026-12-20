@@ -242,9 +242,8 @@ fn file_priority(path: &Path, root: &Path) -> u8 {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
-    let is_root_manifest = path
-        .strip_prefix(root)
-        .is_ok_and(|relative| relative.components().count() == 1)
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    let is_root_manifest = relative.components().count() == 1
         && matches!(
             name,
             "Cargo.toml" | "package.json" | "tsconfig.json" | "pyproject.toml"
@@ -324,6 +323,7 @@ mod tests {
                 > file_priority(Path::new("src/main.rs"), root)
         );
         assert_eq!(file_priority(Path::new("Cargo.toml"), root), 0);
+        assert!(file_priority(Path::new("src/Cargo.toml"), root) > 0);
     }
 
     #[test]
