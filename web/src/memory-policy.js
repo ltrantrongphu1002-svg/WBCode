@@ -1,6 +1,6 @@
 export const EXTRA_RAM_BUDGET_MIB = 1024;
 export const DEFAULT_CONTEXT_TOKENS = 4096;
-export const MIN_CONTEXT_TOKENS = 512;
+export const MIN_CONTEXT_TOKENS = 2048;
 export const MAX_CONTEXT_TOKENS = 8192;
 
 export function getBrowserResourcePlan(environment = globalThis.navigator) {

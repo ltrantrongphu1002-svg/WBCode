@@ -41,7 +41,7 @@ The included `vercel.json` applies those headers on Vercel. On a static host tha
 
 ## The 1 GiB allowance: what it means
 
-The app labels an additional 1024 MiB as its requested soft resource allowance. It is **not** an actual RAM upgrade, reservation, or enforceable memory cap. Browser APIs do not reliably expose free system RAM, and browsers may terminate a tab when the device is under memory pressure. Model weights, context/KV cache, WebAssembly runtime, and GPU resources all affect actual usage. Start with a smaller quantized GGUF and 1K–4K context on low-memory devices.
+The app labels an additional 1024 MiB as its requested soft resource allowance. It is **not** an actual RAM upgrade, reservation, or enforceable memory cap. Browser APIs do not reliably expose free system RAM, and browsers may terminate a tab when the device is under memory pressure. Model weights, context/KV cache, WebAssembly runtime, and GPU resources all affect actual usage. Start with a smaller quantized GGUF and 2K–4K context on low-memory devices.
 
 The browser's `navigator.deviceMemory` value, when available, is only a coarse estimate of total device RAM, not free RAM. WB Code does not use it as a hard admission gate.
 

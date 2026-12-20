@@ -33,6 +33,6 @@ test("model and context validation reject unsafe inputs", () => {
   assert.throws(() => validateModelFile({ name: "model.bin", size: 10 }), /\.gguf/);
   assert.throws(() => validateModelFile({ name: "model.gguf", size: 0 }), /rỗng/);
   assert.equal(validateContextTokens(4096), 4096);
-  assert.throws(() => validateContextTokens(256), /Context phải là số nguyên/);
+  assert.throws(() => validateContextTokens(1024), /Context phải là số nguyên/);
   assert.throws(() => validateContextTokens(16384), /Context phải là số nguyên/);
 });

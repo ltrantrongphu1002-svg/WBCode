@@ -83,6 +83,15 @@ Trả lời bằng tiếng Việt, dùng các mục:
 Mục nào không có bằng chứng thì ghi rõ, không tự bịa.`;
 }
 
+function truncateText(value, maxChars) {
+  const characters = Array.from(String(value ?? ""));
+  if (characters.length <= maxChars) return characters.join("");
+  const marker = "\n[context truncated to fit the configured model window]";
+  const markerLength = Array.from(marker).length;
+  if (maxChars <= markerLength) return characters.slice(0, maxChars).join("");
+  return characters.slice(0, maxChars - markerLength).join("") + marker;
+}
+
 export function buildHandoff(results, maxChars = MAX_HANDOFF_CHARS) {
   const limit = Math.max(0, Math.min(MAX_HANDOFF_CHARS, Math.floor(maxChars)));
   let handoff = "";
@@ -127,9 +136,30 @@ export async function runAgentTeam({
   const results = [];
   for (let index = 0; index < selectedRoles.length; index += 1) {
     const role = selectedRoles[index];
-    const handoffBudget = Math.max(256, Math.min(MAX_HANDOFF_CHARS, 4096));
+    const contextTokens = Number(runtime.modelInfo?.contextTokens) || 4096;
+    if (maxTokens > Math.floor(contextTokens / 2)) {
+      throw new RangeError("Tokens đầu ra mỗi vai trò không được vượt quá một nửa context để chừa chỗ cho prompt và source.");
+    }
+
+    const inputBudgetChars = Math.max(
+      1200,
+      Math.floor((contextTokens - maxTokens - 128) * 3.5)
+    );
+    const fixedPromptChars = buildPrompt(role, "", "", "").length;
+    const taskLimit = Math.max(
+      128,
+      Math.min(1200, inputBudgetChars - fixedPromptChars - 512)
+    );
+    const boundedTask = truncateText(task.trim(), taskLimit);
+    const handoffBudget = Math.min(
+      MAX_HANDOFF_CHARS,
+      Math.max(256, Math.floor((inputBudgetChars - fixedPromptChars - taskLimit) * 0.2))
+    );
     const handoff = buildHandoff(results, handoffBudget);
-    const prompt = buildPrompt(role, task, projectContext, handoff);
+    const promptWithoutProject = buildPrompt(role, boundedTask, "", handoff);
+    const projectContextBudget = Math.max(0, inputBudgetChars - promptWithoutProject.length);
+    const boundedProjectContext = truncateText(projectContext, projectContextBudget);
+    const prompt = buildPrompt(role, boundedTask, boundedProjectContext, handoff);
     let output = "";
     const started = performance.now();
     onAgentStart(role, index, selectedRoles.length);

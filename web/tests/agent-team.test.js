@@ -38,6 +38,7 @@ test("agent workflow serializes all role calls through one runtime", async () =>
   const calls = [];
   let active = 0;
   const runtime = {
+    modelInfo: { contextTokens: 4096 },
     async generate(prompt, { onChunk }) {
       active += 1;
       assert.equal(active, 1);
@@ -55,4 +56,36 @@ test("agent workflow serializes all role calls through one runtime", async () =>
   assert.equal(completed.length, 3);
   assert.equal(calls.length, 3);
   assert.match(calls[2], /HANDOFF TỪ CÁC VAI TRÒ TRƯỚC/);
+});
+
+test("agent workflow rejects output limits that leave no prompt context", async () => {
+  const runtime = {
+    modelInfo: { contextTokens: 2048 },
+    async generate() {
+      throw new Error("generation should not run");
+    }
+  };
+  await assert.rejects(
+    runAgentTeam({ runtime, task: "Review", agentCount: 1, maxTokens: 1536 }),
+    /một nửa context/
+  );
+});
+
+test("agent workflow bounds oversized project context to the model window", async () => {
+  let observedPrompt = "";
+  const runtime = {
+    modelInfo: { contextTokens: 4096 },
+    async generate(prompt) {
+      observedPrompt = prompt;
+    }
+  };
+  await runAgentTeam({
+    runtime,
+    task: "Review source",
+    projectContext: "project-source-".repeat(3000),
+    agentCount: 1,
+    maxTokens: 1024
+  });
+  assert.ok(observedPrompt.length < 11000);
+  assert.match(observedPrompt, /context truncated to fit/);
 });
