@@ -1,6 +1,6 @@
 # WB Code
 
-**Author: WhiteBlack** · **License: MIT** · **Status: Phase 3 — single-model architecture**
+**Author: WhiteBlack** · **License: MIT** · **Status: Phase 3 — one model, up to five code agents**
 
 WB Code is a private, local-first AI coding agent project written in Rust. It is designed for one local user and prioritizes using the available machine resources rather than enforcing a small shared-service quota. The inference architecture is deliberately **one model only**: one GGUF file, one loaded model instance, and one central inference runtime shared by every AI capability.
 
@@ -12,7 +12,7 @@ WB Code has one AI brain, not a collection of cooperating models:
 
 - Load exactly one user-selected GGUF model into the central `wb-llm` runtime.
 - All coding, planning, explanation, review, search synthesis, and tool orchestration use that same loaded model.
-- Agent roles are prompt instructions and workflow states, not separate agents with separate model instances.
+- Up to five coding-agent roles are prompt/workflow specializations, not separate model instances.
 - Tools, project memory, AST indexing, and retrieved documents provide data and actions. They do not create or host another AI model.
 - No planner model, coder model, reviewer model, embedding model, reranker model, specialist model, model router, model pool, or automatic model fallback.
 - Do not download, generate, fine-tune, or create additional model files as part of the application.
@@ -52,6 +52,7 @@ cargo run -p wb-cli -- doctor --json
 cargo run -p wb-cli -- config init
 cargo run -p wb-cli -- config show
 cargo run -p wb-cli -- run --help
+cargo run -p wb-cli -- code --help
 ```
 
 Run the one local GGUF model on CPU (download model weights separately and review their license):
@@ -64,6 +65,24 @@ cargo run --release -p wb-cli -- run \
   --max-tokens 0 \
   --memory-budget-mib 0
 ```
+
+
+Run the code-focused five-role workflow against the current project:
+
+~~~sh
+cargo run --release -p wb-cli -- code \
+  --model ./models/your-one-model.gguf \
+  --project . \
+  --task "Audit the codebase, find correctness/performance issues, and propose a safe implementation." \
+  --agents 5 \
+  --agent-max-tokens 1024 \
+  --context-tokens 0 \
+  --memory-budget-mib 0
+~~~
+
+The five roles are Architect/Planner, Codebase Analyst, Implementer, Adversarial Reviewer, and Test/Verification Lead. All roles execute sequentially through one mutable reference to the same loaded model. Each role receives a bounded handoff from previous roles and the same deterministic, read-only source snapshot. The source scan skips build/dependency directories, follows no symlinks, and caps context to a portion of the model's configured context window. The workflow prints per-role token and memory metrics. In this initial implementation, agents analyze and propose changes; they do not write or modify project files automatically.
+
+The --agents option accepts 1 through 5. The --agent-max-tokens option caps output separately for each role to prevent the team from consuming the whole context window in every pass. The model weights are loaded once; per-completion inference contexts are temporary runtime state associated with that same model.
 
 The runtime streams decoded UTF-8 chunks to stdout and prints context/RAM/token metrics to stderr. A zero setting means automatic maximum for the selected model and machine:
 - `--context-tokens 0`: use the context length recorded in the GGUF model's training metadata.
@@ -122,8 +141,8 @@ The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds
 |---|---|
 | `wb-core` | Shared configuration and core types |
 | `wb-llm` | The only model loader and inference backend; one shared model runtime |
-| `wb-agent` | One agent loop using the shared model and structured tool calls |
-| `wb-orchestrator` | Single-model workflow sequencing and tool coordination; no model routing |
+| `wb-agent` | Up to five sequential coding roles sharing the same model |
+| `wb-orchestrator` | Codebase snapshot and single-model coding-agent workflow |
 | `wb-memory` | Working/project/long-term memory; data store only, no embedding model |
 | `wb-tools` | Sandboxed tools and execution |
 | `wb-search` | Search retrieval and source verification; no search/reranker model |
@@ -158,7 +177,7 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 - The memory guard is cooperative and does not enforce a hard RSS ceiling. Auto mode reserves 1 GiB for the OS, but actual native allocations can still spike between RSS samples.
 - No model is bundled or downloaded automatically; users supply one licensed GGUF file.
 - No official cross-platform native inference build has been validated on Windows/macOS yet.
-- The agent loop, tool execution, sandbox, index/RAG, MCP, browser integration, GUI, and TUI are future implementation phases.
+- Autonomous file editing, sandboxed command execution, index/RAG, MCP, browser integration, GUI, and TUI remain future implementation phases.
 - Linux CI is not a substitute for Windows/macOS build tests.
 
 Do not interpret the memory estimate as a guarantee that every GGUF model will fit. Test the exact model, context size and target machine before relying on its resource profile. Context beyond the model's trained length requires suitable RoPE/scaling support and may reduce output quality.
