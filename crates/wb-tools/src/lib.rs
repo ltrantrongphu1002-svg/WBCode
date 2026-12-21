@@ -816,7 +816,7 @@ fn parse_unified_patch(patch: &str) -> Result<Vec<ParsedPatch>> {
                     }
                     _ => bail!(
                         "unsupported unified diff line prefix {:?}",
-                        char::from(prefix)
+                        prefix
                     ),
                 }
                 index += 1;
@@ -999,11 +999,11 @@ fn apply_patch_hunks(source: &str, hunks: &[PatchHunk]) -> Result<String> {
 fn rollback_patch_receipts(receipts: &[PatchReceipt]) -> Vec<String> {
     let mut errors = Vec::new();
     for receipt in receipts.iter().rev() {
-        if receipt.path.exists() {
-            if let Err(error) = fs::remove_file(&receipt.path) {
-                errors.push(format!("cannot remove {}: {error}", receipt.path.display()));
-                continue;
-            }
+        if receipt.path.exists()
+            && let Err(error) = fs::remove_file(&receipt.path)
+        {
+            errors.push(format!("cannot remove {}: {error}", receipt.path.display()));
+            continue;
         }
         if let Err(error) = fs::rename(&receipt.backup, &receipt.path) {
             errors.push(format!(
