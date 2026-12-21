@@ -492,10 +492,7 @@ mod tests {
             ));
         }
         assert!(matches!(
-            policy.evaluate_command(
-                "git",
-                &["status".into(), "--ext-diff".into()]
-            ),
+            policy.evaluate_command("git", &["status".into(), "--ext-diff".into()]),
             PolicyDecision::RequiresApproval
         ));
         fs::remove_dir_all(root).unwrap();

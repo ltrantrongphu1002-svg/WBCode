@@ -200,8 +200,7 @@ impl ToolContext {
                 let path = entry.path();
                 if file_type.is_dir() {
                     let directory_name = name.to_string_lossy().to_ascii_lowercase();
-                    if !IGNORED_DIRS.contains(&directory_name.as_str())
-                        && depth < MAX_SEARCH_DEPTH
+                    if !IGNORED_DIRS.contains(&directory_name.as_str()) && depth < MAX_SEARCH_DEPTH
                     {
                         pending.push((path, depth + 1));
                     }
