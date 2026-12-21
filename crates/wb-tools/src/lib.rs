@@ -436,9 +436,7 @@ impl ToolContext {
         let parsed = parse_unified_patch(patch)?;
         let mut prepared = Vec::with_capacity(parsed.len());
         for file_patch in parsed {
-            let target = self
-                .policy
-                .resolve_project_path(&file_patch.path, false)?;
+            let target = self.policy.resolve_project_path(&file_patch.path, false)?;
             let metadata = fs::metadata(&target)?;
             ensure!(metadata.is_file(), "patch target is not a regular file");
             ensure!(
@@ -449,18 +447,12 @@ impl ToolContext {
             File::open(&target)?
                 .take(WRITE_LIMIT as u64 + 1)
                 .read_to_end(&mut bytes)?;
-            ensure!(
-                bytes.len() <= WRITE_LIMIT,
-                "patch target grew beyond 2 MiB"
-            );
+            ensure!(bytes.len() <= WRITE_LIMIT, "patch target grew beyond 2 MiB");
             ensure!(!bytes.contains(&0), "binary files cannot be patched");
             let original = String::from_utf8(bytes)
                 .with_context(|| format!("patch target {} is not UTF-8", target.display()))?;
             let contents = apply_patch_hunks(&original, &file_patch.hunks)?;
-            ensure!(
-                contents.len() <= WRITE_LIMIT,
-                "patched file exceeds 2 MiB"
-            );
+            ensure!(contents.len() <= WRITE_LIMIT, "patched file exceeds 2 MiB");
             ensure!(contents != original, "patch contains no effective changes");
             let additions = file_patch
                 .hunks
@@ -564,9 +556,8 @@ impl ToolContext {
                 None => "the target did not previously exist".to_owned(),
             };
             let _ = fs::remove_file(&temporary);
-            return Err(error).with_context(|| {
-                format!("cannot replace {}; {recovery}", target.display())
-            });
+            return Err(error)
+                .with_context(|| format!("cannot replace {}; {recovery}", target.display()));
         }
         Ok(WriteReceipt {
             path: target,
@@ -754,7 +745,10 @@ fn parse_unified_patch(patch: &str) -> Result<Vec<ParsedPatch>> {
         if index >= lines.len() {
             break;
         }
-        ensure!(index + 1 < lines.len(), "patch is missing its +++ file header");
+        ensure!(
+            index + 1 < lines.len(),
+            "patch is missing its +++ file header"
+        );
 
         let old_path = parse_patch_path(lines[index], "--- ", "a/")?;
         let new_path = parse_patch_path(lines[index + 1], "+++ ", "b/")?;
@@ -770,8 +764,7 @@ fn parse_unified_patch(patch: &str) -> Result<Vec<ParsedPatch>> {
 
         let mut hunks = Vec::new();
         while index < lines.len() && lines[index].starts_with("@@ ") {
-            let (old_start, old_count, new_start, new_count) =
-                parse_hunk_header(lines[index])?;
+            let (old_start, old_count, new_start, new_count) = parse_hunk_header(lines[index])?;
             ensure!(
                 old_count
                     .checked_add(new_count)
@@ -784,7 +777,10 @@ fn parse_unified_patch(patch: &str) -> Result<Vec<ParsedPatch>> {
             let mut old_seen = 0usize;
             let mut new_seen = 0usize;
             while old_seen < old_count || new_seen < new_count {
-                ensure!(index < lines.len(), "patch ended before hunk counts were met");
+                ensure!(
+                    index < lines.len(),
+                    "patch ended before hunk counts were met"
+                );
                 let line = lines[index];
                 let prefix = line
                     .chars()
@@ -812,7 +808,10 @@ fn parse_unified_patch(patch: &str) -> Result<Vec<ParsedPatch>> {
                     }
                     b'-' => {
                         old_seen += 1;
-                        ensure!(old_seen <= old_count, "hunk removes more lines than declared");
+                        ensure!(
+                            old_seen <= old_count,
+                            "hunk removes more lines than declared"
+                        );
                         hunk_lines.push(PatchLine::Removal(content));
                     }
                     _ => bail!(
@@ -893,7 +892,10 @@ fn parse_hunk_header(line: &str) -> Result<(usize, usize, usize, usize)> {
             None => (value, 1usize),
         };
         let start = start.parse::<usize>()?;
-        ensure!(start > 0 || count == 0, "zero hunk starts require zero lines");
+        ensure!(
+            start > 0 || count == 0,
+            "zero hunk starts require zero lines"
+        );
         Ok((start, count))
     };
 
@@ -1186,7 +1188,10 @@ index 1111111..2222222 100644
 +fn changed() {}
 "#;
         assert!(tools.preview_unified_patch(overflow).is_err());
-        assert_eq!(fs::read_to_string(root.join("main.rs")).unwrap(), "fn main() {}\n");
+        assert_eq!(
+            fs::read_to_string(root.join("main.rs")).unwrap(),
+            "fn main() {}\n"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
