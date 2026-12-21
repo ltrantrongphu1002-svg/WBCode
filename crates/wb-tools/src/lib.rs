@@ -814,10 +814,7 @@ fn parse_unified_patch(patch: &str) -> Result<Vec<ParsedPatch>> {
                         );
                         hunk_lines.push(PatchLine::Removal(content));
                     }
-                    _ => bail!(
-                        "unsupported unified diff line prefix {:?}",
-                        prefix
-                    ),
+                    _ => bail!("unsupported unified diff line prefix {:?}", prefix),
                 }
                 index += 1;
             }
