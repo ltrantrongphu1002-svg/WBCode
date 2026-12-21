@@ -32,7 +32,7 @@ pub fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>>
         path.display()
     );
 
-    let mut file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     let opened_metadata = file.metadata()?;
     ensure!(
         opened_metadata.is_file(),

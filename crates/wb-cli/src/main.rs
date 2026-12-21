@@ -460,7 +460,12 @@ fn run_code_task(
             .map(|agent| agent.output.as_str())
             .context("Verifier output is missing")?;
         ensure_apply_snapshot_complete(result.snapshot.truncated, result.snapshot.files_included)?;
-        apply_agent_patch(&result.snapshot.root, implementer_output, verifier_output)?;
+        apply_agent_patch(
+            &result.snapshot.root,
+            implementer_output,
+            verifier_output,
+            &result.snapshot.included_paths,
+        )?;
     } else {
         eprintln!("Chế độ mặc định chỉ phân tích; dùng --apply để bật quy trình duyệt patch.");
     }
@@ -479,10 +484,25 @@ fn ensure_apply_snapshot_complete(truncated: bool, files_included: usize) -> Res
     Ok(())
 }
 
+fn ensure_patch_targets_in_snapshot(
+    patch_paths: &[PathBuf],
+    included_paths: &[PathBuf],
+) -> Result<()> {
+    for path in patch_paths {
+        anyhow::ensure!(
+            included_paths.contains(path),
+            "patch target {} was not included in the project snapshot; refusing to edit unseen files",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
 fn apply_agent_patch(
     project: &Path,
     implementer_output: &str,
     verifier_output: &str,
+    included_paths: &[PathBuf],
 ) -> Result<()> {
     let verifier_status = verifier_output
         .lines()
@@ -505,6 +525,11 @@ fn apply_agent_patch(
     let patch = extract_unified_diff(implementer_output)?;
     let tools = ToolContext::new(project)?;
     let preview = tools.preview_unified_patch(&patch)?;
+    let patch_paths = preview
+        .iter()
+        .map(|file| file.path.clone())
+        .collect::<Vec<_>>();
+    ensure_patch_targets_in_snapshot(&patch_paths, included_paths)?;
     eprintln!("\nPatch đã qua kiểm tra cấu trúc: {} file.", preview.len());
     for file in &preview {
         eprintln!(
@@ -1092,6 +1117,18 @@ mod tests {
                 action: ToolAction::Exec { .. }
             }
         ));
+    }
+
+    #[test]
+    fn agent_patches_must_only_target_snapshot_files() {
+        let included = vec![PathBuf::from("src/main.rs"), PathBuf::from("Cargo.toml")];
+        assert!(
+            ensure_patch_targets_in_snapshot(&[PathBuf::from("src/main.rs")], &included).is_ok()
+        );
+        assert!(
+            ensure_patch_targets_in_snapshot(&[PathBuf::from("target/hidden.rs")], &included)
+                .is_err()
+        );
     }
 
     #[test]

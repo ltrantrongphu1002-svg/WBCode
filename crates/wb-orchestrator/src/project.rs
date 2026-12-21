@@ -54,6 +54,7 @@ const INCLUDED_EXTENSIONS: &[&str] = &[
 pub(crate) struct ProjectSnapshot {
     pub root: PathBuf,
     pub files_included: usize,
+    pub included_paths: Vec<PathBuf>,
     pub bytes_included: usize,
     pub truncated: bool,
     pub content: String,
@@ -142,6 +143,7 @@ pub(crate) fn collect_project_snapshot(
     }
 
     let mut content = String::new();
+    let mut included_paths = Vec::new();
     let mut bytes_included = 0usize;
     let mut files_included = 0usize;
 
@@ -207,6 +209,7 @@ pub(crate) fn collect_project_snapshot(
 
         content.push_str(&separator);
         content.push_str(&excerpt);
+        included_paths.push(PathBuf::from(relative));
         bytes_included = bytes_included.saturating_add(separator_len + excerpt.len());
         files_included += 1;
 
@@ -219,6 +222,7 @@ pub(crate) fn collect_project_snapshot(
     Ok(ProjectSnapshot {
         root: canonical_root,
         files_included,
+        included_paths,
         bytes_included,
         truncated: collector.truncated,
         content,
