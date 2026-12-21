@@ -480,7 +480,11 @@ fn apply_agent_patch(
     if verifier_status != "PATCH_STATUS: READY" {
         eprintln!(
             "Không áp dụng patch: Verifier chưa đánh dấu PATCH_STATUS: READY (trạng thái cuối: {}).",
-            if verifier_status.is_empty() { "(missing)" } else { verifier_status }
+            if verifier_status.is_empty() {
+                "(missing)"
+            } else {
+                verifier_status
+            }
         );
         return Ok(());
     }
@@ -524,7 +528,9 @@ fn apply_agent_patch(
             receipt.backup.display()
         );
     }
-    eprintln!("Patch đã áp dụng. WB Code chưa tự chạy build/test; hãy kiểm tra kết quả trước khi tiếp tục.");
+    eprintln!(
+        "Patch đã áp dụng. WB Code chưa tự chạy build/test; hãy kiểm tra kết quả trước khi tiếp tục."
+    );
     Ok(())
 }
 
@@ -553,7 +559,10 @@ fn extract_unified_diff(output: &str) -> Result<String> {
         "Implementer must provide exactly one fenced diff block"
     );
     let patch = blocks.pop().context("Implementer diff block is empty")?;
-    let first_line = patch.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
+    let first_line = patch
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("");
     anyhow::ensure!(
         first_line.starts_with("diff --git ") || first_line.starts_with("--- a/"),
         "Implementer block is not a standard unified diff"
@@ -1092,7 +1101,10 @@ Conclusion follows."#;
     #[test]
     fn rejects_missing_multiple_or_unclosed_diff_blocks() {
         assert!(extract_unified_diff("no diff here").is_err());
-        assert!(extract_unified_diff("```diff\n--- a/a\n+++ b/a\n```\n```patch\n--- a/b\n+++ b/b\n```").is_err());
+        assert!(
+            extract_unified_diff("```diff\n--- a/a\n+++ b/a\n```\n```patch\n--- a/b\n+++ b/b\n```")
+                .is_err()
+        );
         assert!(extract_unified_diff("```diff\n--- a/a\n+++ b/a").is_err());
     }
 

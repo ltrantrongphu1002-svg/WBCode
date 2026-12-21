@@ -228,11 +228,7 @@ If a heading has no supported content, say so rather than fabricate it.
     )
 }
 
-fn build_handoff(
-    results: &[AgentResult],
-    max_chars: usize,
-    current_role: AgentRole,
-) -> String {
+fn build_handoff(results: &[AgentResult], max_chars: usize, current_role: AgentRole) -> String {
     let mut ordered = results.iter().rev().collect::<Vec<_>>();
     if current_role == AgentRole::Verifier {
         // Keep the complete proposed diff ahead of the review report so the
