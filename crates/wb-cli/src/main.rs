@@ -4,6 +4,7 @@
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::{ArgAction, Parser, Subcommand};
@@ -14,6 +15,8 @@ use tracing_subscriber::EnvFilter;
 use wb_core::config::{AppConfig, LoadedConfig, ResourceProfile, load_config};
 use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
 use wb_orchestrator::{AgentRole, CodeWorkflowOptions, run_code_workflow};
+use wb_safety::PolicyDecision;
+use wb_tools::ToolContext;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 const MIB: u64 = 1024 * 1024;
@@ -141,6 +144,11 @@ enum Commands {
         #[arg(long, default_value_t = 42)]
         seed: u32,
     },
+    /// Inspect project files or run a direct command through policy-gated tools.
+    Tools {
+        #[command(subcommand)]
+        action: ToolAction,
+    },
     /// Read or create the WB Code configuration.
     Config {
         #[command(subcommand)]
@@ -157,6 +165,38 @@ enum ConfigAction {
         /// Replace an existing file. Without this flag, existing data is preserved.
         #[arg(long)]
         force: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ToolAction {
+    /// List one directory level; secret files and symlinks are omitted.
+    List {
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Read a UTF-8 source file, up to 2 MiB, with common credentials redacted.
+    Read {
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        path: PathBuf,
+    },
+    /// Show Git status without invoking a shell.
+    Status {
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
+    /// Run a direct executable. Commands requiring approval ask for YES.
+    /// Example: wb tools exec -- cargo test
+    Exec {
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        #[arg(long, default_value_t = 120)]
+        timeout_seconds: u64,
+        #[arg(required = true, num_args = 1.., trailing_var_arg = true, value_name = "COMMAND")]
+        command: Vec<String>,
     },
 }
 
@@ -278,6 +318,7 @@ fn run() -> Result<()> {
                 seed,
             },
         ),
+        Commands::Tools { action } => run_tools(action),
         Commands::Config { action } => match action {
             ConfigAction::Show => show_config(&loaded),
             ConfigAction::Init { force } => {
@@ -421,6 +462,65 @@ fn run_inference(
         stats.peak_process_rss_bytes as f64 / GIB as f64
     );
     Ok(())
+}
+
+fn run_tools(action: ToolAction) -> Result<()> {
+    match action {
+        ToolAction::List { project, path } => {
+            let tools = ToolContext::new(&project)?;
+            for entry in tools.list_directory(&path, 512)? {
+                let size = entry.size_bytes.map(|value| value.to_string()).unwrap_or_else(|| "-".into());
+                println!("{:>4} {:>10} {}", entry.kind, size, entry.name);
+            }
+            Ok(())
+        }
+        ToolAction::Read { project, path } => {
+            let tools = ToolContext::new(&project)?;
+            print!("{}", tools.read_file(&path, 2 * 1024 * 1024)?);
+            Ok(())
+        }
+        ToolAction::Status { project } => {
+            let tools = ToolContext::new(&project)?;
+            let result = tools.git_status()?;
+            print!("{}", result.stdout);
+            if !result.stderr.is_empty() { eprint!("{}", result.stderr); }
+            if !result.success { anyhow::bail!("git status failed with exit code {:?}", result.exit_code); }
+            Ok(())
+        }
+        ToolAction::Exec { project, timeout_seconds, command } => {
+            let (program, args) = command.split_first().context("a program name is required after wb tools exec --")?;
+            let tools = ToolContext::new(&project)?;
+            let decision = tools.command_decision(program, args);
+            let grant = match decision {
+                PolicyDecision::Allow => None,
+                PolicyDecision::Deny(reason) => anyhow::bail!("{reason}"),
+                PolicyDecision::RequiresApproval => {
+                    eprintln!("WB Code yêu cầu bạn duyệt lệnh sau trước khi chạy:");
+                    eprintln!("  {} {}", program, args.join(" "));
+                    eprint!("Gõ YES để xác nhận: ");
+                    let mut confirmation = String::new();
+                    std::io::stdin().read_line(&mut confirmation)?;
+                    if confirmation.trim() != "YES" {
+                        anyhow::bail!("đã hủy: người dùng chưa phê duyệt lệnh");
+                    }
+                    Some(tools.approve_command_after_confirmation(program, args))
+                }
+            };
+            let result = tools.run_command(
+                program,
+                args,
+                Duration::from_secs(timeout_seconds),
+                1024 * 1024,
+                grant,
+            )?;
+            print!("{}", result.stdout);
+            if !result.stderr.is_empty() { eprint!("{}", result.stderr); }
+            if result.stdout_truncated || result.stderr_truncated { eprintln!("\n[Đầu ra đã bị giới hạn kích thước]"); }
+            if result.timed_out { anyhow::bail!("lệnh đã vượt quá thời gian cho phép"); }
+            if !result.success { anyhow::bail!("lệnh thất bại với exit code {:?}", result.exit_code); }
+            Ok(())
+        }
+    }
 }
 
 fn init_logging(configured_level: &str, verbosity: u8) -> Result<()> {
@@ -709,6 +809,16 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn parses_tools_read_and_exec_commands() {
+        let read = Cli::try_parse_from(["wb", "tools", "read", "--project", ".", "src/main.rs"])
+            .expect("tools read command should parse");
+        assert!(matches!(read.command, Commands::Tools { action: ToolAction::Read { .. } }));
+        let exec = Cli::try_parse_from(["wb", "tools", "exec", "--", "cargo", "test"])
+            .expect("tools exec command should parse");
+        assert!(matches!(exec.command, Commands::Tools { action: ToolAction::Exec { .. } }));
     }
 
     #[test]

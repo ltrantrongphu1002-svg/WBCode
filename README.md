@@ -1,6 +1,6 @@
 # WB Code
 
-**Author: WhiteBlack** · **License: MIT** · **Status: Phase 3 — one model, up to five code agents**
+**Author: WhiteBlack** · **License: MIT** · **Status: Phase 4 groundwork — approval-gated project tools**
 
 WB Code is a private, local-first AI coding agent project written in Rust. It is designed for one local user and prioritizes using the available machine resources rather than enforcing a small shared-service quota. The inference architecture is deliberately **one model only**: one GGUF file, one loaded model instance, and one central inference runtime shared by every AI capability.
 
@@ -22,7 +22,7 @@ The runtime may create a short-lived inference context for a completion because 
 
 ## Current runtime scope
 
-The foundation and local inference slice provide a Cargo workspace, validated configuration, structured logging, diagnostics, and a CPU GGUF runtime:
+The current foundation includes a Cargo workspace, validated configuration, structured logging, diagnostics, a CPU GGUF runtime, a sequential five-role coding workflow, and the first approval-gated project tools:
 
 - A 15-crate workspace with explicit subsystem boundaries.
 - Strict, versioned `wb.toml` configuration with Vietnamese defaults.
@@ -31,8 +31,11 @@ The foundation and local inference slice provide a Cargo workspace, validated co
 - One CPU-only GGUF runtime based on llama.cpp, with token streaming and generation metrics.
 - A cooperative memory preflight using model dimensions, an estimated F16 KV cache, available RAM and process RSS sampling.
 - GitHub Actions checks formatting, Clippy, tests, CLI smoke tests, RustSec advisories, and the single-model architecture rule.
+- An independent policy crate blocks path traversal, symlink traversal, protected secret paths, shell interpreters, network tools, destructive filesystem commands, Git push/pull/fetch/clone, and destructive Git reset/clean.
+- A tool crate exposes bounded directory listing and UTF-8 file reading, redacts common credentials in returned content, and supports approved atomic file replacement with a backup under .wb/checkpoints.
+- Direct process execution is never routed through a shell. Build/test/unknown commands require a matching approval grant, with execution timeout and bounded stdout/stderr.
 
-The other workspace crates are documented scaffolds. They are not additional inference engines: `wb-agent` will implement one agent loop over the shared model; `wb-orchestrator` will sequence that loop and its tools. Memory, search, index, MCP, browser, safety, TUI, and GUI components must call through or supply data to that same application flow.
+The remaining workspace crates are documented scaffolds. They are not additional inference engines: `wb-agent` will implement one agent loop over the shared model; `wb-orchestrator` will sequence that loop and its tools. Memory, search, index, MCP, browser, safety, TUI, and GUI components must call through or supply data to that same application flow.
 
 ## Requirements
 
@@ -51,6 +54,9 @@ cargo run -p wb-cli -- doctor
 cargo run -p wb-cli -- doctor --json
 cargo run -p wb-cli -- config init
 cargo run -p wb-cli -- config show
+cargo run -p wb-cli -- tools list --project . .
+cargo run -p wb-cli -- tools read --project . README.md
+cargo run -p wb-cli -- tools status
 cargo run -p wb-cli -- run --help
 cargo run -p wb-cli -- code --help
 ```
@@ -99,6 +105,26 @@ cargo build --release -p wb-cli
 
 The binary is named `wb` and is written under `target/release/` (or `target/debug/` for a debug build).
 
+### Policy-gated tools
+
+The CLI can inspect a project without invoking a model:
+
+```sh
+wb tools list --project . src
+wb tools read --project . crates/wb-core/src/config.rs
+wb tools status --project .
+```
+
+Direct process execution uses an executable and argument vector, never a shell command string:
+
+```sh
+wb tools exec --project . -- cargo test --workspace
+```
+
+Read-only Git status/diff/log/show commands are allowed by policy. Build/test and unknown programs show the exact invocation and require typing `YES`. Shell interpreters, common network utilities, Git network operations, destructive filesystem commands, `git clean`, and `git reset --hard` are denied. File writes through the library require an approval grant that is bound to the exact action and project-relative target; replacing an existing file creates a backup under `.wb/checkpoints`.
+
+This is a policy-gated process runner, **not an OS sandbox**. An approved build or test can execute repository scripts with the current user's filesystem permissions. Process timeouts kill the direct child; they are not a kernel-enforced process-tree or resource boundary. Use operating-system sandboxing for untrusted repositories.
+
 Global options can appear before or after the subcommand:
 
 ```sh
@@ -144,12 +170,12 @@ The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds
 | `wb-agent` | Up to five sequential coding roles sharing the same model |
 | `wb-orchestrator` | Codebase snapshot and single-model coding-agent workflow |
 | `wb-memory` | Working/project/long-term memory; data store only, no embedding model |
-| `wb-tools` | Sandboxed tools and execution |
+| `wb-tools` | Bounded project file tools and approval-gated direct process execution (not an OS sandbox) |
 | `wb-search` | Search retrieval and source verification; no search/reranker model |
 | `wb-index` | AST, symbol, and local code index; no embedding model |
 | `wb-mcp` | MCP client/server |
 | `wb-browser` | CDP and document reader |
-| `wb-safety` | Policy engine and permission checks |
+| `wb-safety` | Model-independent path/action policy, approval grants, command classification and secret redaction |
 | `wb-eval` | Reproducible evaluations of the same configured model |
 | `wb-cli` | `wb` command-line application |
 | `wb-tui` | Terminal interface |
@@ -177,7 +203,9 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 - The memory guard is cooperative and does not enforce a hard RSS ceiling. Auto mode reserves 1 GiB for the OS, but actual native allocations can still spike between RSS samples.
 - No model is bundled or downloaded automatically; users supply one licensed GGUF file.
 - No official cross-platform native inference build has been validated on Windows/macOS yet.
-- Autonomous file editing, sandboxed command execution, index/RAG, MCP, browser integration, GUI, and TUI remain future implementation phases.
+- The coding workflow still analyzes a read-only source snapshot; it does not automatically apply model-proposed edits. The tool library has approval-gated file replacement, but the five-role agent loop is not yet connected to automatic patch application.
+- OS-enforced sandboxing, process-tree limits, and a network firewall are not implemented. The current runner is bounded and approval-gated, but approved project commands execute with the user's operating-system permissions.
+- Index/RAG, MCP, browser integration, GUI, and TUI remain future implementation phases.
 - Linux CI is not a substitute for Windows/macOS build tests.
 
 Do not interpret the memory estimate as a guarantee that every GGUF model will fit. Test the exact model, context size and target machine before relying on its resource profile. Context beyond the model's trained length requires suitable RoPE/scaling support and may reduce output quality.
