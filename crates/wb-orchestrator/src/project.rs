@@ -333,8 +333,11 @@ mod tests {
         .expect("credential file should be written");
         fs::write(root.join("secrets.yaml"), "api_key: yaml-secret-value")
             .expect("secret yaml should be written");
-        fs::write(root.join(".npmrc"), "//registry.example/:_authToken=npm-secret-value")
-            .expect("npm config should be written");
+        fs::write(
+            root.join(".npmrc"),
+            "//registry.example/:_authToken=npm-secret-value",
+        )
+        .expect("npm config should be written");
         fs::write(
             root.join("src/main.rs"),
             "// api_key=source-secret-value\nfn main() {}\n",
