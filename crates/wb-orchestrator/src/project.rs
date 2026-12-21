@@ -341,9 +341,21 @@ mod tests {
             collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
         assert!(snapshot.content.contains("Cargo.toml"));
         assert!(snapshot.content.contains("src/main.rs"));
-        assert!(snapshot.included_paths.contains(&PathBuf::from("Cargo.toml")));
-        assert!(snapshot.included_paths.contains(&PathBuf::from("src/main.rs")));
-        assert!(!snapshot.included_paths.contains(&PathBuf::from("target/ignored.rs")));
+        assert!(
+            snapshot
+                .included_paths
+                .contains(&PathBuf::from("Cargo.toml"))
+        );
+        assert!(
+            snapshot
+                .included_paths
+                .contains(&PathBuf::from("src/main.rs"))
+        );
+        assert!(
+            !snapshot
+                .included_paths
+                .contains(&PathBuf::from("target/ignored.rs"))
+        );
         assert!(!snapshot.content.contains("ignored.rs"));
         assert!(!snapshot.content.contains("Cargo.lock"));
         assert_eq!(snapshot.files_included, 2);
@@ -376,8 +388,16 @@ mod tests {
             collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
         assert!(snapshot.content.contains("src/main.rs"));
         assert!(snapshot.content.contains("fn main()"));
-        assert!(!snapshot.included_paths.contains(&PathBuf::from("credentials.json")));
-        assert!(!snapshot.included_paths.contains(&PathBuf::from("secrets.yaml")));
+        assert!(
+            !snapshot
+                .included_paths
+                .contains(&PathBuf::from("credentials.json"))
+        );
+        assert!(
+            !snapshot
+                .included_paths
+                .contains(&PathBuf::from("secrets.yaml"))
+        );
         for secret in [
             "credentials.json",
             "secrets.yaml",
