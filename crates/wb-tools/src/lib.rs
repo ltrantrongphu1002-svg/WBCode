@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -353,12 +353,7 @@ impl ToolContext {
             let grant = grants
                 .remove(&item.path)
                 .context("missing approval for patch target")?;
-            match self.write_file_if_unchanged(
-                &item.path,
-                &item.contents,
-                &item.original,
-                grant,
-            ) {
+            match self.write_file_if_unchanged(&item.path, &item.contents, &item.original, grant) {
                 Ok(receipt) => {
                     let Some(backup) = receipt.backup else {
                         let rollback_errors =
@@ -465,12 +460,7 @@ impl ToolContext {
         expected_original: &str,
         approval: ApprovalGrant,
     ) -> Result<WriteReceipt> {
-        self.write_file_inner(
-            relative,
-            contents,
-            Some(expected_original),
-            Some(approval),
-        )
+        self.write_file_inner(relative, contents, Some(expected_original), Some(approval))
     }
 
     fn write_file_inner(
@@ -549,9 +539,7 @@ impl ToolContext {
         }
         drop(file);
 
-        if existing
-            && let Err(error) = ensure_parent_is_stable(parent, self.project_root())
-        {
+        if existing && let Err(error) = ensure_parent_is_stable(parent, self.project_root()) {
             let _ = fs::remove_file(&temporary);
             return Err(error);
         }
@@ -572,7 +560,11 @@ impl ToolContext {
                 Ok(contents) => contents,
                 Err(error) => {
                     let _ = fs::remove_file(&temporary);
-                    let recovery = restore_checkpoint_if_target_missing(checkpoint, &target, self.project_root());
+                    let recovery = restore_checkpoint_if_target_missing(
+                        checkpoint,
+                        &target,
+                        self.project_root(),
+                    );
                     return Err(error).context(format!(
                         "cannot verify original file after checkpoint; {recovery}"
                     ));
@@ -580,7 +572,8 @@ impl ToolContext {
             };
             if checkpoint_contents != expected {
                 let _ = fs::remove_file(&temporary);
-                let recovery = restore_checkpoint_if_target_missing(checkpoint, &target, self.project_root());
+                let recovery =
+                    restore_checkpoint_if_target_missing(checkpoint, &target, self.project_root());
                 bail!(
                     "patch target changed during checkpoint; refusing to overwrite newer contents; {recovery}"
                 );
@@ -591,7 +584,10 @@ impl ToolContext {
             let _ = fs::remove_file(&temporary);
             return Err(error).context(format!(
                 "target parent changed after checkpoint; recover the original from {}",
-                backup.as_ref().map_or_else(|| "(no checkpoint)".to_owned(), |path| path.display().to_string())
+                backup.as_ref().map_or_else(
+                    || "(no checkpoint)".to_owned(),
+                    |path| path.display().to_string()
+                )
             ));
         }
         match fs::symlink_metadata(&target) {
@@ -599,7 +595,10 @@ impl ToolContext {
                 let _ = fs::remove_file(&temporary);
                 bail!(
                     "target reappeared during patch; refusing to overwrite it; original remains at checkpoint {}",
-                    backup.as_ref().map_or_else(|| "(no checkpoint)".to_owned(), |path| path.display().to_string())
+                    backup.as_ref().map_or_else(
+                        || "(no checkpoint)".to_owned(),
+                        |path| path.display().to_string()
+                    )
                 );
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -611,7 +610,9 @@ impl ToolContext {
 
         if let Err(error) = fs::rename(&temporary, &target) {
             let recovery = match &backup {
-                Some(path) => restore_checkpoint_if_target_missing(path, &target, self.project_root()),
+                Some(path) => {
+                    restore_checkpoint_if_target_missing(path, &target, self.project_root())
+                }
                 None => "the target did not previously exist".to_owned(),
             };
             let _ = fs::remove_file(&temporary);
@@ -802,7 +803,11 @@ fn ensure_directory_is_stable(directory: &Path, project_root: &Path) -> Result<(
 
 fn read_regular_utf8_file(path: &Path, max_bytes: usize) -> Result<String> {
     let bytes = wb_safety::read_regular_file_bounded(path, max_bytes as u64)?;
-    ensure!(!bytes.contains(&0), "{} contains binary NUL bytes", path.display());
+    ensure!(
+        !bytes.contains(&0),
+        "{} contains binary NUL bytes",
+        path.display()
+    );
     String::from_utf8(bytes).with_context(|| format!("{} is not UTF-8 text", path.display()))
 }
 
@@ -1134,7 +1139,10 @@ fn rollback_patch_receipts(receipts: &[PatchReceipt], project_root: &Path) -> Ve
     let mut errors = Vec::new();
     for receipt in receipts.iter().rev() {
         let Some(parent) = receipt.path.parent() else {
-            errors.push(format!("{} has no parent; checkpoint preserved", receipt.path.display()));
+            errors.push(format!(
+                "{} has no parent; checkpoint preserved",
+                receipt.path.display()
+            ));
             continue;
         };
         if let Err(error) = ensure_parent_is_stable(parent, project_root) {
@@ -1198,7 +1206,10 @@ fn rollback_patch_receipts(receipts: &[PatchReceipt], project_root: &Path) -> Ve
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
-                errors.push(format!("cannot inspect {}: {error}", receipt.path.display()));
+                errors.push(format!(
+                    "cannot inspect {}: {error}",
+                    receipt.path.display()
+                ));
                 continue;
             }
         }
@@ -1447,12 +1458,7 @@ index 1111111..2222222 100644
         let grant = tools.approve_file_write_after_confirmation("main.rs");
         fs::write(root.join("main.rs"), "newer editor contents\\n").unwrap();
 
-        let result = tools.write_file_if_unchanged(
-            "main.rs",
-            "patched\\n",
-            "original\\n",
-            grant,
-        );
+        let result = tools.write_file_if_unchanged("main.rs", "patched\\n", "original\\n", grant);
         assert!(result.is_err());
         assert_eq!(
             fs::read_to_string(root.join("main.rs")).unwrap(),
@@ -1474,7 +1480,11 @@ index 1111111..2222222 100644
         tools
             .write_file("script.sh", "#!/bin/sh\\necho new\\n", Some(grant))
             .unwrap();
-        let mode = fs::metadata(root.join("script.sh")).unwrap().permissions().mode() & 0o777;
+        let mode = fs::metadata(root.join("script.sh"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
         assert_eq!(mode, 0o755);
         fs::remove_dir_all(root).unwrap();
     }
@@ -1502,10 +1512,7 @@ index 1111111..2222222 100644
             fs::read_to_string(&target).unwrap(),
             "edited by another process\\n"
         );
-        assert_eq!(
-            fs::read_to_string(&backup).unwrap(),
-            "before WB Code\\n"
-        );
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "before WB Code\\n");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1556,10 +1563,7 @@ index 1111111..2222222 100644
         };
 
         assert!(rollback_patch_receipts(&[receipt], &root).is_empty());
-        assert_eq!(
-            fs::read_to_string(&target).unwrap(),
-            "before WB Code\\n"
-        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "before WB Code\\n");
         assert!(!backup.exists());
         fs::remove_dir_all(root).unwrap();
     }

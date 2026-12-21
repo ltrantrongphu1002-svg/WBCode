@@ -19,8 +19,8 @@ pub fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>>
         path.display()
     );
 
-    let path_metadata = fs::symlink_metadata(path)
-        .with_context(|| format!("cannot inspect {}", path.display()))?;
+    let path_metadata =
+        fs::symlink_metadata(path).with_context(|| format!("cannot inspect {}", path.display()))?;
     ensure!(
         !path_metadata.file_type().is_symlink() && path_metadata.is_file(),
         "{} is not a regular non-symlink file",
@@ -32,10 +32,13 @@ pub fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>>
         path.display()
     );
 
-    let mut file =
-        File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let mut file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     let opened_metadata = file.metadata()?;
-    ensure!(opened_metadata.is_file(), "{} is not a regular file", path.display());
+    ensure!(
+        opened_metadata.is_file(),
+        "{} is not a regular file",
+        path.display()
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -517,7 +520,10 @@ mod tests {
         let outside = root.parent().unwrap().join(format!(
             "wb-safety-outside-{}-{}",
             std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         let link = root.join("link.txt");
         fs::write(&outside, "outside").unwrap();

@@ -71,8 +71,7 @@ impl Collector {
             .canonicalize()
             .with_context(|| format!("cannot resolve directory {}", directory.display()))?;
         ensure!(
-            canonical_directory == directory
-                && canonical_directory.starts_with(&self.root),
+            canonical_directory == directory && canonical_directory.starts_with(&self.root),
             "snapshot directory changed or escaped the canonical project root"
         );
         if depth > MAX_DEPTH {
