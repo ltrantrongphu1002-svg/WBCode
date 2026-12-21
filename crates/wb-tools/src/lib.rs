@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,6 +15,7 @@ use wb_safety::{ActionKind, ApprovalGrant, PolicyDecision, PolicyEngine, redact_
 const READ_LIMIT: u64 = 2 * 1024 * 1024;
 const WRITE_LIMIT: usize = 2 * 1024 * 1024;
 const OUTPUT_LIMIT: usize = 1024 * 1024;
+const MAX_DIRECTORY_ENTRIES: usize = 20_000;
 const MAX_PATCH_FILES: usize = 64;
 const MAX_PATCH_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 
@@ -123,11 +124,9 @@ impl ToolContext {
         );
         let directory = self.policy.resolve_project_path(relative, false)?;
         ensure_directory_is_stable(&directory, self.project_root())?;
+        let directory_entries = read_bounded_directory_entries(&directory, MAX_DIRECTORY_ENTRIES)?;
         let mut entries = Vec::new();
-        for item in fs::read_dir(&directory)
-            .with_context(|| format!("cannot list {}", directory.display()))?
-        {
-            let item = item?;
+        for item in directory_entries {
             let file_type = item.file_type()?;
             if file_type.is_symlink() {
                 continue;
@@ -186,7 +185,6 @@ impl ToolContext {
         const MAX_SEARCH_FILES: usize = 10_000;
         const MAX_SEARCH_DEPTH: usize = 24;
         const MAX_SEARCH_FILE_BYTES: u64 = 2 * 1024 * 1024;
-        const MAX_DIRECTORY_ENTRIES: usize = 20_000;
         const IGNORED_DIRS: &[&str] = &[
             "target",
             "node_modules",
@@ -211,14 +209,8 @@ impl ToolContext {
                 continue;
             }
             ensure_directory_is_stable(&current, &root)?;
-            let mut entries = fs::read_dir(&current)
-                .with_context(|| format!("cannot search {}", current.display()))?
-                .collect::<std::io::Result<Vec<_>>>()?;
-            ensure!(
-                entries.len() <= MAX_DIRECTORY_ENTRIES,
-                "directory exceeds recursive search entry limit"
-            );
-            entries.sort_by_key(|entry| entry.file_name());
+            let entries =
+                read_bounded_directory_entries(&current, MAX_DIRECTORY_ENTRIES)?;
 
             for entry in entries {
                 let file_type = entry.file_type()?;
@@ -353,7 +345,12 @@ impl ToolContext {
             let grant = grants
                 .remove(&item.path)
                 .context("missing approval for patch target")?;
-            match self.write_file_if_unchanged(&item.path, &item.contents, &item.original, grant) {
+            match self.write_file_if_unchanged(
+                &item.path,
+                &item.contents,
+                &item.original,
+                grant,
+            ) {
                 Ok(receipt) => {
                     let Some(backup) = receipt.backup else {
                         let rollback_errors =
@@ -460,7 +457,12 @@ impl ToolContext {
         expected_original: &str,
         approval: ApprovalGrant,
     ) -> Result<WriteReceipt> {
-        self.write_file_inner(relative, contents, Some(expected_original), Some(approval))
+        self.write_file_inner(
+            relative,
+            contents,
+            Some(expected_original),
+            Some(approval),
+        )
     }
 
     fn write_file_inner(
@@ -526,12 +528,10 @@ impl ToolContext {
             .create_new(true)
             .open(&temporary)
             .with_context(|| format!("cannot create temporary file {}", temporary.display()))?;
-        let write_result = file.write_all(contents.as_bytes()).and_then(|_| {
-            if let Some(permissions) = &original_permissions {
-                file.set_permissions(permissions.clone())?;
-            }
-            file.sync_all()
-        });
+        let write_result = file
+            .write_all(contents.as_bytes())
+            .and_then(|_| preserve_safe_file_permissions(&file, original_permissions.as_ref()))
+            .and_then(|_| file.sync_all());
         if let Err(error) = write_result {
             let _ = fs::remove_file(&temporary);
             return Err(error)
@@ -539,7 +539,9 @@ impl ToolContext {
         }
         drop(file);
 
-        if existing && let Err(error) = ensure_parent_is_stable(parent, self.project_root()) {
+        if existing
+            && let Err(error) = ensure_parent_is_stable(parent, self.project_root())
+        {
             let _ = fs::remove_file(&temporary);
             return Err(error);
         }
@@ -560,11 +562,7 @@ impl ToolContext {
                 Ok(contents) => contents,
                 Err(error) => {
                     let _ = fs::remove_file(&temporary);
-                    let recovery = restore_checkpoint_if_target_missing(
-                        checkpoint,
-                        &target,
-                        self.project_root(),
-                    );
+                    let recovery = restore_checkpoint_if_target_missing(checkpoint, &target, self.project_root());
                     return Err(error).context(format!(
                         "cannot verify original file after checkpoint; {recovery}"
                     ));
@@ -572,8 +570,7 @@ impl ToolContext {
             };
             if checkpoint_contents != expected {
                 let _ = fs::remove_file(&temporary);
-                let recovery =
-                    restore_checkpoint_if_target_missing(checkpoint, &target, self.project_root());
+                let recovery = restore_checkpoint_if_target_missing(checkpoint, &target, self.project_root());
                 bail!(
                     "patch target changed during checkpoint; refusing to overwrite newer contents; {recovery}"
                 );
@@ -584,10 +581,7 @@ impl ToolContext {
             let _ = fs::remove_file(&temporary);
             return Err(error).context(format!(
                 "target parent changed after checkpoint; recover the original from {}",
-                backup.as_ref().map_or_else(
-                    || "(no checkpoint)".to_owned(),
-                    |path| path.display().to_string()
-                )
+                backup.as_ref().map_or_else(|| "(no checkpoint)".to_owned(), |path| path.display().to_string())
             ));
         }
         match fs::symlink_metadata(&target) {
@@ -595,10 +589,7 @@ impl ToolContext {
                 let _ = fs::remove_file(&temporary);
                 bail!(
                     "target reappeared during patch; refusing to overwrite it; original remains at checkpoint {}",
-                    backup.as_ref().map_or_else(
-                        || "(no checkpoint)".to_owned(),
-                        |path| path.display().to_string()
-                    )
+                    backup.as_ref().map_or_else(|| "(no checkpoint)".to_owned(), |path| path.display().to_string())
                 );
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -610,9 +601,7 @@ impl ToolContext {
 
         if let Err(error) = fs::rename(&temporary, &target) {
             let recovery = match &backup {
-                Some(path) => {
-                    restore_checkpoint_if_target_missing(path, &target, self.project_root())
-                }
+                Some(path) => restore_checkpoint_if_target_missing(path, &target, self.project_root()),
                 None => "the target did not previously exist".to_owned(),
             };
             let _ = fs::remove_file(&temporary);
@@ -654,8 +643,14 @@ impl ToolContext {
             }
             Err(error) => return Err(error.into()),
         }
+        ensure_parent_is_stable(&checkpoint_dir, self.project_root())?;
         let backup =
             checkpoint_dir.join(format!("{file_name}.{}.{}.bak", std::process::id(), nonce));
+        match fs::symlink_metadata(&backup) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(_) => bail!("checkpoint destination already exists: {}", backup.display()),
+            Err(error) => return Err(error.into()),
+        }
         fs::rename(target, &backup)
             .with_context(|| format!("cannot checkpoint {}", target.display()))?;
         Ok(backup)
@@ -783,6 +778,44 @@ impl ToolContext {
     }
 }
 
+fn preserve_safe_file_permissions(
+    file: &std::fs::File,
+    original: Option<&fs::Permissions>,
+) -> std::io::Result<()> {
+    let Some(original) = original else {
+        return Ok(());
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(original.mode() & 0o777))
+    }
+    #[cfg(not(unix))]
+    {
+        file.set_permissions(original.clone())
+    }
+}
+
+fn read_bounded_directory_entries(
+    directory: &Path,
+    max_entries: usize,
+) -> Result<Vec<fs::DirEntry>> {
+    ensure!(max_entries > 0, "directory entry limit must be positive");
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(directory)
+        .with_context(|| format!("cannot list {}", directory.display()))?
+    {
+        ensure!(
+            entries.len() < max_entries,
+            "directory {} exceeds the {max_entries}-entry limit",
+            directory.display()
+        );
+        entries.push(entry?);
+    }
+    entries.sort_by_key(|entry| entry.file_name());
+    Ok(entries)
+}
+
 fn ensure_directory_is_stable(directory: &Path, project_root: &Path) -> Result<()> {
     let metadata = fs::symlink_metadata(directory)
         .with_context(|| format!("cannot inspect directory {}", directory.display()))?;
@@ -803,11 +836,7 @@ fn ensure_directory_is_stable(directory: &Path, project_root: &Path) -> Result<(
 
 fn read_regular_utf8_file(path: &Path, max_bytes: usize) -> Result<String> {
     let bytes = wb_safety::read_regular_file_bounded(path, max_bytes as u64)?;
-    ensure!(
-        !bytes.contains(&0),
-        "{} contains binary NUL bytes",
-        path.display()
-    );
+    ensure!(!bytes.contains(&0), "{} contains binary NUL bytes", path.display());
     String::from_utf8(bytes).with_context(|| format!("{} is not UTF-8 text", path.display()))
 }
 
@@ -839,9 +868,24 @@ fn restore_checkpoint_if_target_missing(
             backup.display()
         );
     }
+    let Some(backup_parent) = backup.parent() else {
+        return format!("checkpoint has no parent; original remains at {}", backup.display());
+    };
+    if let Err(error) = ensure_parent_is_stable(backup_parent, project_root) {
+        return format!(
+            "checkpoint directory is no longer trusted ({error:#}); original remains at {}",
+            backup.display()
+        );
+    }
 
     match fs::symlink_metadata(target) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Err(parent_error) = ensure_parent_is_stable(backup_parent, project_root) {
+                return format!(
+                    "checkpoint directory changed before restore ({parent_error:#}); original remains at {}",
+                    backup.display()
+                );
+            }
             match fs::rename(backup, target) {
                 Ok(()) => "the checkpoint was restored to the original path".to_owned(),
                 Err(restore_error) => format!(
@@ -1139,10 +1183,7 @@ fn rollback_patch_receipts(receipts: &[PatchReceipt], project_root: &Path) -> Ve
     let mut errors = Vec::new();
     for receipt in receipts.iter().rev() {
         let Some(parent) = receipt.path.parent() else {
-            errors.push(format!(
-                "{} has no parent; checkpoint preserved",
-                receipt.path.display()
-            ));
+            errors.push(format!("{} has no parent; checkpoint preserved", receipt.path.display()));
             continue;
         };
         if let Err(error) = ensure_parent_is_stable(parent, project_root) {
@@ -1206,14 +1247,32 @@ fn rollback_patch_receipts(receipts: &[PatchReceipt], project_root: &Path) -> Ve
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
-                errors.push(format!(
-                    "cannot inspect {}: {error}",
-                    receipt.path.display()
-                ));
+                errors.push(format!("cannot inspect {}: {error}", receipt.path.display()));
                 continue;
             }
         }
 
+        let Some(backup_parent) = receipt.backup.parent() else {
+            errors.push(format!(
+                "checkpoint {} has no parent; it was preserved",
+                receipt.backup.display()
+            ));
+            continue;
+        };
+        if let Err(error) = ensure_parent_is_stable(backup_parent, project_root) {
+            errors.push(format!(
+                "checkpoint directory changed before rollback ({error:#}); checkpoint preserved at {}",
+                receipt.backup.display()
+            ));
+            continue;
+        }
+        if let Err(error) = ensure_parent_is_stable(parent, project_root) {
+            errors.push(format!(
+                "target directory changed before rollback ({error:#}); checkpoint preserved at {}",
+                receipt.backup.display()
+            ));
+            continue;
+        }
         if let Err(error) = fs::rename(&receipt.backup, &receipt.path) {
             errors.push(format!(
                 "cannot restore {} from {}: {error}; checkpoint remains at {}",
@@ -1458,7 +1517,12 @@ index 1111111..2222222 100644
         let grant = tools.approve_file_write_after_confirmation("main.rs");
         fs::write(root.join("main.rs"), "newer editor contents\\n").unwrap();
 
-        let result = tools.write_file_if_unchanged("main.rs", "patched\\n", "original\\n", grant);
+        let result = tools.write_file_if_unchanged(
+            "main.rs",
+            "patched\\n",
+            "original\\n",
+            grant,
+        );
         assert!(result.is_err());
         assert_eq!(
             fs::read_to_string(root.join("main.rs")).unwrap(),
@@ -1480,11 +1544,27 @@ index 1111111..2222222 100644
         tools
             .write_file("script.sh", "#!/bin/sh\\necho new\\n", Some(grant))
             .unwrap();
-        let mode = fs::metadata(root.join("script.sh"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
+        let mode = fs::metadata(root.join("script.sh")).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_file_does_not_preserve_setuid_or_setgid_bits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = root();
+        let path = root.join("privileged.sh");
+        fs::write(&path, "#!/bin/sh\\necho old\\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o6755)).unwrap();
+
+        let tools = ToolContext::new(&root).unwrap();
+        let grant = tools.approve_file_write_after_confirmation("privileged.sh");
+        tools
+            .write_file("privileged.sh", "#!/bin/sh\\necho new\\n", Some(grant))
+            .unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
         assert_eq!(mode, 0o755);
         fs::remove_dir_all(root).unwrap();
     }
@@ -1512,7 +1592,10 @@ index 1111111..2222222 100644
             fs::read_to_string(&target).unwrap(),
             "edited by another process\\n"
         );
-        assert_eq!(fs::read_to_string(&backup).unwrap(), "before WB Code\\n");
+        assert_eq!(
+            fs::read_to_string(&backup).unwrap(),
+            "before WB Code\\n"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1563,7 +1646,10 @@ index 1111111..2222222 100644
         };
 
         assert!(rollback_patch_receipts(&[receipt], &root).is_empty());
-        assert_eq!(fs::read_to_string(&target).unwrap(), "before WB Code\\n");
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "before WB Code\\n"
+        );
         assert!(!backup.exists());
         fs::remove_dir_all(root).unwrap();
     }
@@ -1598,6 +1684,17 @@ index 1111111..2222222 100644
         assert_eq!(fs::read_to_string(receipt.backup.unwrap()).unwrap(), "old");
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn bounded_directory_reader_stops_at_the_entry_limit() {
+        let root = root();
+        fs::write(root.join("a.rs"), "a").unwrap();
+        fs::write(root.join("b.rs"), "b").unwrap();
+        let entries = read_bounded_directory_entries(&root, 2).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(read_bounded_directory_entries(&root, 1).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn paths_cannot_escape_or_follow_symlinks() {
         let root = root();

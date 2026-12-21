@@ -52,6 +52,8 @@ impl CodeWorkflowOptions {
 pub struct ProjectContext {
     /// Canonical project root.
     pub root: PathBuf,
+    /// Project-relative paths of the exact files included in the model snapshot.
+    pub included_paths: Vec<PathBuf>,
     /// Number of files included.
     pub files_included: usize,
     /// UTF-8 source bytes included.
@@ -122,6 +124,7 @@ impl From<ProjectSnapshot> for ProjectContext {
     fn from(snapshot: ProjectSnapshot) -> Self {
         Self {
             root: snapshot.root,
+            included_paths: snapshot.included_paths,
             files_included: snapshot.files_included,
             bytes_included: snapshot.bytes_included,
             truncated: snapshot.truncated,

@@ -11,6 +11,7 @@ const MAX_DISCOVERED_FILES: usize = 2_000;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_FILE_CHARS: usize = 12_000;
 const MAX_DEPTH: usize = 10;
+const MAX_DIRECTORY_ENTRIES: usize = 20_000;
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -66,6 +67,26 @@ struct Collector {
     truncated: bool,
 }
 
+fn read_bounded_directory_entries(
+    directory: &Path,
+    max_entries: usize,
+) -> Result<Vec<fs::DirEntry>> {
+    ensure!(max_entries > 0, "directory entry limit must be positive");
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(directory)
+        .with_context(|| format!("cannot list project directory {}", directory.display()))?
+    {
+        ensure!(
+            entries.len() < max_entries,
+            "project directory {} exceeds the {max_entries}-entry limit",
+            directory.display()
+        );
+        entries.push(entry?);
+    }
+    entries.sort_by_key(|entry| entry.file_name());
+    Ok(entries)
+}
+
 impl Collector {
     fn walk(&mut self, directory: &Path, depth: usize) -> Result<()> {
         let canonical_directory = directory
@@ -80,11 +101,8 @@ impl Collector {
             return Ok(());
         }
 
-        let mut entries = fs::read_dir(directory)
-            .with_context(|| format!("cannot list project directory {}", directory.display()))?
-            .collect::<std::io::Result<Vec<_>>>()
-            .with_context(|| format!("cannot read entries in {}", directory.display()))?;
-        entries.sort_by_key(|entry| entry.file_name());
+        let entries = read_bounded_directory_entries(directory, MAX_DIRECTORY_ENTRIES)
+            .with_context(|| format!("cannot safely scan {}", directory.display()))?;
 
         for entry in entries {
             if self.files.len() >= MAX_DISCOVERED_FILES {
@@ -296,6 +314,17 @@ mod tests {
     }
 
     #[test]
+    fn directory_reader_rejects_more_entries_than_its_bound() {
+        let root = temp_root();
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.rs"), "a").unwrap();
+        fs::write(root.join("b.rs"), "b").unwrap();
+        assert!(read_bounded_directory_entries(&root, 1).is_err());
+        assert_eq!(read_bounded_directory_entries(&root, 2).unwrap().len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn snapshot_includes_source_and_skips_build_artifacts() {
         let root = temp_root();
         fs::create_dir_all(root.join("src")).expect("src should be created");
@@ -312,6 +341,9 @@ mod tests {
             collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
         assert!(snapshot.content.contains("Cargo.toml"));
         assert!(snapshot.content.contains("src/main.rs"));
+        assert!(snapshot.included_paths.contains(&PathBuf::from("Cargo.toml")));
+        assert!(snapshot.included_paths.contains(&PathBuf::from("src/main.rs")));
+        assert!(!snapshot.included_paths.contains(&PathBuf::from("target/ignored.rs")));
         assert!(!snapshot.content.contains("ignored.rs"));
         assert!(!snapshot.content.contains("Cargo.lock"));
         assert_eq!(snapshot.files_included, 2);
@@ -344,6 +376,8 @@ mod tests {
             collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
         assert!(snapshot.content.contains("src/main.rs"));
         assert!(snapshot.content.contains("fn main()"));
+        assert!(!snapshot.included_paths.contains(&PathBuf::from("credentials.json")));
+        assert!(!snapshot.included_paths.contains(&PathBuf::from("secrets.yaml")));
         for secret in [
             "credentials.json",
             "secrets.yaml",

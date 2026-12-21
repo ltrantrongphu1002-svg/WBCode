@@ -4,11 +4,52 @@ use anyhow::{Context, Result, bail, ensure};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+const MAX_BOUNDED_READ_BYTES: u64 = 2 * 1024 * 1024;
+
+fn ensure_parent_unchanged(parent: &Path, canonical_parent: &Path, path: &Path) -> Result<()> {
+    let current_parent = parent
+        .canonicalize()
+        .with_context(|| format!("cannot re-resolve parent {}", parent.display()))?;
+    ensure!(
+        current_parent == canonical_parent,
+        "parent directory changed while accessing {}",
+        path.display()
+    );
+    Ok(())
+}
+
+fn ensure_same_file_identity(
+    path: &Path,
+    path_metadata: &fs::Metadata,
+    opened_metadata: &fs::Metadata,
+) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(
+            path_metadata.dev() == opened_metadata.dev()
+                && path_metadata.ino() == opened_metadata.ino(),
+            "{} changed while it was being accessed",
+            path.display()
+        );
+    }
+    #[cfg(not(unix))]
+    ensure!(
+        path_metadata.len() == opened_metadata.len()
+            && path_metadata.modified().ok() == opened_metadata.modified().ok(),
+        "{} changed while it was being accessed",
+        path.display()
+    );
+    Ok(())
+}
 
 /// Read a bounded regular file without following a leaf symlink.
 /// On Unix, device/inode are compared before and after open to detect path swaps.
 pub fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
-    ensure!(max_bytes < u64::MAX, "file size limit is too large");
+    ensure!(
+        max_bytes > 0 && max_bytes <= MAX_BOUNDED_READ_BYTES,
+        "bounded file reads must be between 1 byte and 2 MiB"
+    );
     let parent = path.parent().context("file path has no parent")?;
     let canonical_parent = parent
         .canonicalize()
@@ -32,35 +73,21 @@ pub fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>>
         path.display()
     );
 
-    let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let mut file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     let opened_metadata = file.metadata()?;
     ensure!(
         opened_metadata.is_file(),
         "{} is not a regular file",
         path.display()
     );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        ensure!(
-            path_metadata.dev() == opened_metadata.dev()
-                && path_metadata.ino() == opened_metadata.ino(),
-            "{} changed while it was being opened",
-            path.display()
-        );
-    }
-    #[cfg(not(unix))]
-    ensure!(
-        path_metadata.len() == opened_metadata.len()
-            && path_metadata.modified().ok() == opened_metadata.modified().ok(),
-        "{} changed while it was being opened",
-        path.display()
-    );
+    ensure_same_file_identity(path, &path_metadata, &opened_metadata)?;
+    ensure_parent_unchanged(parent, &canonical_parent, path)?;
 
     let capacity = usize::try_from(opened_metadata.len())
         .context("file size does not fit in memory address space")?;
     let mut bytes = Vec::with_capacity(capacity);
-    file.take(max_bytes + 1)
+    (&mut file)
+        .take(max_bytes + 1)
         .read_to_end(&mut bytes)
         .with_context(|| format!("cannot read {}", path.display()))?;
     ensure!(
@@ -68,6 +95,22 @@ pub fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>>
         "{} grew beyond the configured file limit",
         path.display()
     );
+    let final_handle_metadata = file.metadata()?;
+    ensure!(
+        opened_metadata.len() == final_handle_metadata.len()
+            && opened_metadata.modified().ok() == final_handle_metadata.modified().ok(),
+        "{} changed while it was being read",
+        path.display()
+    );
+    let final_path_metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("cannot re-check {}", path.display()))?;
+    ensure!(
+        !final_path_metadata.file_type().is_symlink() && final_path_metadata.is_file(),
+        "{} became a symlink or non-file while being read",
+        path.display()
+    );
+    ensure_same_file_identity(path, &final_path_metadata, &final_handle_metadata)?;
+    ensure_parent_unchanged(parent, &canonical_parent, path)?;
     Ok(bytes)
 }
 
@@ -498,6 +541,16 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         path
     }
+    #[test]
+    fn bounded_reader_rejects_unbounded_limits() {
+        let root = root();
+        let path = root.join("file.txt");
+        fs::write(&path, "small").unwrap();
+        assert!(read_regular_file_bounded(&path, 0).is_err());
+        assert!(read_regular_file_bounded(&path, 2 * 1024 * 1024 + 1).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn bounded_reader_enforces_size_limits() {
         let root = root();
