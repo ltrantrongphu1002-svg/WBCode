@@ -13,3 +13,4 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+sha2 = "0.11.3"

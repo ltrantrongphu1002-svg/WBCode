@@ -392,7 +392,7 @@ fn run_code_task(
 
     let workflow_task = if apply_changes {
         format!(
-            "{task}\n\nAPPLY MODE CONTRACT: The Implementer must put all edits in exactly one fenced diff block (standard unified diff, existing UTF-8 files only, project-relative a/ and b/ paths). The Reviewer must inspect the full diff. The Verifier must end with exactly PATCH_STATUS: READY, PATCH_STATUS: NEEDS_FIXES, or PATCH_STATUS: BLOCKED. READY means ready for human preview only; do not claim tests were run."
+            "{task}\n\nAPPLY MODE CONTRACT: The Implementer must put all edits in exactly one fenced diff block (standard unified diff, existing UTF-8 files only, project-relative a/ and b/ paths). The Reviewer must inspect the full diff and end with REVIEW_STATUS: CLEAN, REVIEW_STATUS: NEEDS_FIXES, or REVIEW_STATUS: BLOCKED. The Verifier may end with PATCH_STATUS: READY only when the Reviewer ends with REVIEW_STATUS: CLEAN; otherwise it must use PATCH_STATUS: NEEDS_FIXES or PATCH_STATUS: BLOCKED. READY means ready for human preview only; do not claim tests were run."
         )
     } else {
         task
@@ -453,6 +453,12 @@ fn run_code_task(
             .find(|agent| agent.role == AgentRole::Implementer)
             .map(|agent| agent.output.as_str())
             .context("Implementer output is missing")?;
+        let reviewer_output = result
+            .agent_results
+            .iter()
+            .find(|agent| agent.role == AgentRole::Reviewer)
+            .map(|agent| agent.output.as_str())
+            .context("Reviewer output is missing")?;
         let verifier_output = result
             .agent_results
             .iter()
@@ -463,8 +469,10 @@ fn run_code_task(
         apply_agent_patch(
             &result.snapshot.root,
             implementer_output,
+            reviewer_output,
             verifier_output,
             &result.snapshot.included_paths,
+            &result.snapshot.included_fingerprints,
         )?;
     } else {
         eprintln!("Chế độ mặc định chỉ phân tích; dùng --apply để bật quy trình duyệt patch.");
@@ -498,33 +506,65 @@ fn ensure_patch_targets_in_snapshot(
     Ok(())
 }
 
-fn apply_agent_patch(
-    project: &Path,
-    implementer_output: &str,
-    verifier_output: &str,
-    included_paths: &[PathBuf],
-) -> Result<()> {
-    let verifier_status = verifier_output
+fn final_non_empty_line(output: &str) -> &str {
+    output
         .lines()
         .rev()
         .find(|line| !line.trim().is_empty())
         .map(str::trim)
-        .unwrap_or("");
-    if verifier_status != "PATCH_STATUS: READY" {
-        eprintln!(
-            "Không áp dụng patch: Verifier chưa đánh dấu PATCH_STATUS: READY (trạng thái cuối: {}).",
-            if verifier_status.is_empty() {
-                "(missing)"
-            } else {
-                verifier_status
-            }
-        );
+        .unwrap_or("")
+}
+
+fn final_non_empty_line(output: &str) -> &str {
+    output
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .map(str::trim)
+        .unwrap_or("")
+}
+
+fn patch_approval_markers_are_ready(reviewer_output: &str, verifier_output: &str) -> bool {
+    final_non_empty_line(reviewer_output) == "REVIEW_STATUS: CLEAN"
+        && final_non_empty_line(verifier_output) == "PATCH_STATUS: READY"
+}
+
+fn apply_agent_patch(
+    project: &Path,
+    implementer_output: &str,
+    reviewer_output: &str,
+    verifier_output: &str,
+    included_paths: &[PathBuf],
+    fingerprints: &[(PathBuf, [u8; 32])],
+) -> Result<()> {
+    if !patch_approval_markers_are_ready(reviewer_output, verifier_output) {
+        let reviewer_status = final_non_empty_line(reviewer_output);
+        let verifier_status = final_non_empty_line(verifier_output);
+        if reviewer_status != "REVIEW_STATUS: CLEAN" {
+            eprintln!(
+                "Không áp dụng patch: Reviewer chưa kết thúc bằng REVIEW_STATUS: CLEAN (trạng thái cuối: {}).",
+                if reviewer_status.is_empty() {
+                    "(missing)"
+                } else {
+                    reviewer_status
+                }
+            );
+        } else {
+            eprintln!(
+                "Không áp dụng patch: Verifier chưa đánh dấu PATCH_STATUS: READY (trạng thái cuối: {}).",
+                if verifier_status.is_empty() {
+                    "(missing)"
+                } else {
+                    verifier_status
+                }
+            );
+        }
         return Ok(());
     }
 
     let patch = extract_unified_diff(implementer_output)?;
     let tools = ToolContext::new(project)?;
-    let preview = tools.preview_unified_patch(&patch)?;
+    let preview = tools.preview_unified_patch_against_snapshot(&patch, fingerprints)?;
     let patch_paths = preview
         .iter()
         .map(|file| file.path.clone())
@@ -556,7 +596,8 @@ fn apply_agent_patch(
             )
         })
         .collect();
-    let receipts = tools.apply_unified_patch(&patch, approvals)?;
+    let receipts =
+        tools.apply_unified_patch_against_snapshot(&patch, approvals, fingerprints)?;
     for receipt in &receipts {
         eprintln!(
             "Đã cập nhật {} (+{}, -{}); checkpoint: {}",
@@ -1116,6 +1157,26 @@ mod tests {
             Commands::Tools {
                 action: ToolAction::Exec { .. }
             }
+        ));
+    }
+
+    #[test]
+    fn apply_requires_independent_reviewer_and_verifier_markers() {
+        assert!(patch_approval_markers_are_ready(
+            "No unresolved findings\\nREVIEW_STATUS: CLEAN",
+            "Review accepted\\nPATCH_STATUS: READY"
+        ));
+        assert!(!patch_approval_markers_are_ready(
+            "REVIEW_STATUS: NEEDS_FIXES",
+            "PATCH_STATUS: READY"
+        ));
+        assert!(!patch_approval_markers_are_ready(
+            "Reviewer output without a marker",
+            "PATCH_STATUS: READY"
+        ));
+        assert!(!patch_approval_markers_are_ready(
+            "REVIEW_STATUS: CLEAN",
+            "PATCH_STATUS: NEEDS_FIXES"
         ));
     }
 

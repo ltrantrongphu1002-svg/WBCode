@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use sha2::{Digest, Sha256};
 const MAX_BOUNDED_READ_BYTES: u64 = 2 * 1024 * 1024;
 
 fn ensure_parent_unchanged(parent: &Path, canonical_parent: &Path, path: &Path) -> Result<()> {
@@ -41,6 +42,14 @@ fn ensure_same_file_identity(
         path.display()
     );
     Ok(())
+}
+
+/// Compute a SHA-256 fingerprint for snapshot consistency checks.
+pub fn sha256_digest(bytes: &[u8]) -> [u8; 32] {
+    let digest = Sha256::digest(bytes);
+    let mut output = [0u8; 32];
+    output.copy_from_slice(&digest);
+    output
 }
 
 /// Read a bounded regular file without following a leaf symlink.
@@ -541,6 +550,18 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         path
     }
+    #[test]
+    fn sha256_digest_matches_the_standard_abc_vector() {
+        assert_eq!(
+            sha256_digest(b"abc"),
+            [
+                0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde,
+                0x5d, 0xae, 0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c,
+                0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad,
+            ]
+        );
+    }
+
     #[test]
     fn bounded_reader_rejects_unbounded_limits() {
         let root = root();

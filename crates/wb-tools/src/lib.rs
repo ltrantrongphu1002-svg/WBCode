@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -287,14 +287,18 @@ impl ToolContext {
     /// Validate every hunk against the current files and return a content-free preview.
     pub fn preview_unified_patch(&self, patch: &str) -> Result<Vec<PatchPreview>> {
         let prepared = self.prepare_unified_patch(patch)?;
-        Ok(prepared
-            .into_iter()
-            .map(|item| PatchPreview {
-                path: item.path,
-                additions: item.additions,
-                removals: item.removals,
-            })
-            .collect())
+        Ok(preview_prepared_patches(prepared))
+    }
+
+    /// Preview only when every target file still matches the exact source snapshot.
+    pub fn preview_unified_patch_against_snapshot(
+        &self,
+        patch: &str,
+        fingerprints: &[(PathBuf, [u8; 32])],
+    ) -> Result<Vec<PatchPreview>> {
+        let prepared = self.prepare_unified_patch(patch)?;
+        ensure_prepared_matches_snapshot(&prepared, fingerprints)?;
+        Ok(preview_prepared_patches(prepared))
     }
 
     /// Create an exact-path write grant after the CLI has confirmed the whole patch.
@@ -315,7 +319,29 @@ impl ToolContext {
         patch: &str,
         approvals: Vec<(PathBuf, ApprovalGrant)>,
     ) -> Result<Vec<PatchReceipt>> {
+        self.apply_unified_patch_checked(patch, approvals, None)
+    }
+
+    /// Apply only when every target file still matches the model's source snapshot.
+    pub fn apply_unified_patch_against_snapshot(
+        &self,
+        patch: &str,
+        approvals: Vec<(PathBuf, ApprovalGrant)>,
+        fingerprints: &[(PathBuf, [u8; 32])],
+    ) -> Result<Vec<PatchReceipt>> {
+        self.apply_unified_patch_checked(patch, approvals, Some(fingerprints))
+    }
+
+    fn apply_unified_patch_checked(
+        &self,
+        patch: &str,
+        approvals: Vec<(PathBuf, ApprovalGrant)>,
+        fingerprints: Option<&[(PathBuf, [u8; 32])]>,
+    ) -> Result<Vec<PatchReceipt>> {
         let prepared = self.prepare_unified_patch(patch)?;
+        if let Some(fingerprints) = fingerprints {
+            ensure_prepared_matches_snapshot(&prepared, fingerprints)?;
+        }
         ensure!(
             approvals.len() == prepared.len(),
             "one exact-path approval is required for every patched file"
@@ -797,6 +823,49 @@ fn preserve_safe_file_permissions(
     {
         file.set_permissions(original.clone())
     }
+}
+
+fn preview_prepared_patches(prepared: Vec<PreparedPatch>) -> Vec<PatchPreview> {
+    prepared
+        .into_iter()
+        .map(|item| PatchPreview {
+            path: item.path,
+            additions: item.additions,
+            removals: item.removals,
+        })
+        .collect()
+}
+
+fn ensure_prepared_matches_snapshot(
+    prepared: &[PreparedPatch],
+    fingerprints: &[(PathBuf, [u8; 32])],
+) -> Result<()> {
+    for item in prepared {
+        let mut matches = fingerprints
+            .iter()
+            .filter(|(path, _)| path == &item.path);
+        let expected = matches
+            .next()
+            .map(|(_, digest)| digest)
+            .with_context(|| {
+                format!(
+                    "{} was not present in the model source snapshot",
+                    item.path.display()
+                )
+            })?;
+        ensure!(
+            matches.next().is_none(),
+            "snapshot contains duplicate fingerprints for {}",
+            item.path.display()
+        );
+        let actual = wb_safety::sha256_digest(item.original.as_bytes());
+        ensure!(
+            actual == *expected,
+            "{} changed after the model source snapshot was created",
+            item.path.display()
+        );
+    }
+    Ok(())
 }
 
 fn read_bounded_directory_entries(
@@ -1434,6 +1503,46 @@ index 1111111..2222222 100644
                 .unwrap()
                 .contains("before")
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn agent_patch_rejects_stale_whole_file_even_when_hunk_context_still_matches() {
+        let root = root();
+        let original = "fn main() {\n    println!(\"before\");\n}\n";
+        let changed = "fn main() {\n    println!(\"before\");\n}\n// external edit\n";
+        fs::write(root.join("main.rs"), changed).unwrap();
+        let tools = ToolContext::new(&root).unwrap();
+        let patch = r#"--- a/main.rs
++++ b/main.rs
+@@ -2 +2 @@
+-    println!("before");
++    println!("after");
+"#;
+        let fingerprints = vec![(
+            PathBuf::from("main.rs"),
+            wb_safety::sha256_digest(original.as_bytes()),
+        )];
+
+        // Context-only matching passes, but a full-file fingerprint rejects
+        // a concurrent edit outside the patch hunk.
+        assert!(tools.preview_unified_patch(patch).is_ok());
+        assert!(
+            tools
+                .preview_unified_patch_against_snapshot(patch, &fingerprints)
+                .is_err()
+        );
+        let grant = tools.approve_file_write_after_confirmation("main.rs");
+        assert!(
+            tools
+                .apply_unified_patch_against_snapshot(
+                    patch,
+                    vec![(PathBuf::from("main.rs"), grant)],
+                    &fingerprints,
+                )
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(root.join("main.rs")).unwrap(), changed);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use wb_safety::{is_sensitive_name, read_regular_file_bounded, redact_secrets};
+use wb_safety::{is_sensitive_name, read_regular_file_bounded, redact_secrets, sha256_digest};
 
 const MAX_FILES: usize = 80;
 const MAX_DISCOVERED_FILES: usize = 2_000;
@@ -56,6 +56,7 @@ pub(crate) struct ProjectSnapshot {
     pub root: PathBuf,
     pub files_included: usize,
     pub included_paths: Vec<PathBuf>,
+    pub included_fingerprints: Vec<(PathBuf, [u8; 32])>,
     pub bytes_included: usize,
     pub truncated: bool,
     pub content: String,
@@ -162,6 +163,7 @@ pub(crate) fn collect_project_snapshot(
 
     let mut content = String::new();
     let mut included_paths = Vec::new();
+    let mut included_fingerprints = Vec::new();
     let mut bytes_included = 0usize;
     let mut files_included = 0usize;
 
@@ -176,6 +178,7 @@ pub(crate) fn collect_project_snapshot(
         if raw.contains(&0) {
             continue;
         }
+        let raw_fingerprint = sha256_digest(&raw);
         let source = match String::from_utf8(raw) {
             Ok(source) => source,
             Err(_) => continue,
@@ -227,7 +230,9 @@ pub(crate) fn collect_project_snapshot(
 
         content.push_str(&separator);
         content.push_str(&excerpt);
-        included_paths.push(PathBuf::from(relative));
+        let relative_path = PathBuf::from(relative);
+        included_paths.push(relative_path.clone());
+        included_fingerprints.push((relative_path, raw_fingerprint));
         bytes_included = bytes_included.saturating_add(separator_len + excerpt.len());
         files_included += 1;
 
@@ -241,6 +246,7 @@ pub(crate) fn collect_project_snapshot(
         root: canonical_root,
         files_included,
         included_paths,
+        included_fingerprints,
         bytes_included,
         truncated: collector.truncated,
         content,
@@ -350,6 +356,12 @@ mod tests {
             snapshot
                 .included_paths
                 .contains(&PathBuf::from("src/main.rs"))
+        );
+        assert!(
+            snapshot
+                .included_fingerprints
+                .iter()
+                .any(|(path, _)| path == "src/main.rs")
         );
         assert!(
             !snapshot

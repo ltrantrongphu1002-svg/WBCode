@@ -54,6 +54,8 @@ pub struct ProjectContext {
     pub root: PathBuf,
     /// Project-relative paths of the exact files included in the model snapshot.
     pub included_paths: Vec<PathBuf>,
+    /// SHA-256 of the exact raw bytes for each included project file.
+    pub included_fingerprints: Vec<(PathBuf, [u8; 32])>,
     /// Number of files included.
     pub files_included: usize,
     /// UTF-8 source bytes included.
@@ -125,6 +127,7 @@ impl From<ProjectSnapshot> for ProjectContext {
         Self {
             root: snapshot.root,
             included_paths: snapshot.included_paths,
+            included_fingerprints: snapshot.included_fingerprints,
             files_included: snapshot.files_included,
             bytes_included: snapshot.bytes_included,
             truncated: snapshot.truncated,
