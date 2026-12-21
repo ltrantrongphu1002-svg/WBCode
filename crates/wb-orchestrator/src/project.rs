@@ -1,11 +1,10 @@
 //! Deterministic, read-only source snapshot collection for coding tasks.
 
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use wb_safety::{is_sensitive_name, redact_secrets};
+use wb_safety::{is_sensitive_name, read_regular_file_bounded, redact_secrets};
 
 const MAX_FILES: usize = 80;
 const MAX_DISCOVERED_FILES: usize = 2_000;
@@ -61,12 +60,21 @@ pub(crate) struct ProjectSnapshot {
 }
 
 struct Collector {
+    root: PathBuf,
     files: Vec<PathBuf>,
     truncated: bool,
 }
 
 impl Collector {
     fn walk(&mut self, directory: &Path, depth: usize) -> Result<()> {
+        let canonical_directory = directory
+            .canonicalize()
+            .with_context(|| format!("cannot resolve directory {}", directory.display()))?;
+        ensure!(
+            canonical_directory == directory
+                && canonical_directory.starts_with(&self.root),
+            "snapshot directory changed or escaped the canonical project root"
+        );
         if depth > MAX_DEPTH {
             self.truncated = true;
             return Ok(());
@@ -119,6 +127,7 @@ pub(crate) fn collect_project_snapshot(
     ensure!(canonical_root.is_dir(), "project path is not a directory");
 
     let mut collector = Collector {
+        root: canonical_root.clone(),
         files: Vec::new(),
         truncated: false,
     };
@@ -138,29 +147,13 @@ pub(crate) fn collect_project_snapshot(
     let mut files_included = 0usize;
 
     for path in collector.files {
-        let metadata = match fs::metadata(&path) {
-            Ok(metadata) => metadata,
+        let raw = match read_regular_file_bounded(&path, MAX_FILE_BYTES) {
+            Ok(raw) => raw,
             Err(_) => {
                 collector.truncated = true;
                 continue;
             }
         };
-        if metadata.len() > MAX_FILE_BYTES {
-            collector.truncated = true;
-            continue;
-        }
-
-        let file = match File::open(&path) {
-            Ok(file) => file,
-            Err(_) => {
-                collector.truncated = true;
-                continue;
-            }
-        };
-        let mut raw = Vec::with_capacity(metadata.len() as usize);
-        file.take(MAX_FILE_BYTES + 1)
-            .read_to_end(&mut raw)
-            .with_context(|| format!("cannot read project file {}", path.display()))?;
         if raw.contains(&0) {
             continue;
         }

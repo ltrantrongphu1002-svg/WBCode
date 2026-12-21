@@ -15,6 +15,8 @@ use wb_safety::{ActionKind, ApprovalGrant, PolicyDecision, PolicyEngine, redact_
 const READ_LIMIT: u64 = 2 * 1024 * 1024;
 const WRITE_LIMIT: usize = 2 * 1024 * 1024;
 const OUTPUT_LIMIT: usize = 1024 * 1024;
+const MAX_PATCH_FILES: usize = 64;
+const MAX_PATCH_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectoryEntry {
@@ -46,11 +48,14 @@ pub struct PatchReceipt {
     pub backup: PathBuf,
     pub additions: usize,
     pub removals: usize,
+    original_contents: String,
+    expected_contents: String,
 }
 
 #[derive(Debug, Clone)]
 struct PreparedPatch {
     path: PathBuf,
+    original: String,
     contents: String,
     additions: usize,
     removals: usize,
@@ -117,10 +122,7 @@ impl ToolContext {
             "max_entries must be between 1 and 512"
         );
         let directory = self.policy.resolve_project_path(relative, false)?;
-        ensure!(
-            directory.is_dir(),
-            "requested project path is not a directory"
-        );
+        ensure_directory_is_stable(&directory, self.project_root())?;
         let mut entries = Vec::new();
         for item in fs::read_dir(&directory)
             .with_context(|| format!("cannot list {}", directory.display()))?
@@ -134,7 +136,7 @@ impl ToolContext {
             if wb_safety::is_sensitive_name(&name) {
                 continue;
             }
-            let metadata = item.metadata().ok();
+            let metadata = fs::symlink_metadata(item.path()).ok();
             let (kind, size_bytes) = if file_type.is_dir() {
                 ("dir", None)
             } else if file_type.is_file() {
@@ -160,23 +162,7 @@ impl ToolContext {
             "read limit must be between 1 byte and 2 MiB"
         );
         let path = self.policy.resolve_project_path(relative, false)?;
-        let metadata = fs::metadata(&path)?;
-        ensure!(metadata.is_file(), "requested path is not a regular file");
-        ensure!(
-            metadata.len() <= max_bytes,
-            "file exceeds configured read limit"
-        );
-        let mut bytes = Vec::with_capacity(metadata.len() as usize);
-        File::open(&path)?
-            .take(max_bytes + 1)
-            .read_to_end(&mut bytes)
-            .with_context(|| format!("cannot read {}", path.display()))?;
-        ensure!(
-            bytes.len() as u64 <= max_bytes,
-            "file grew beyond configured read limit"
-        );
-        let text = String::from_utf8(bytes)
-            .with_context(|| format!("{} is not UTF-8 text", path.display()))?;
+        let text = read_regular_utf8_file(&path, max_bytes as usize)?;
         Ok(redact_secrets(&text))
     }
 
@@ -195,7 +181,7 @@ impl ToolContext {
             "max_results must be between 1 and 500"
         );
         let directory = self.policy.resolve_project_path(relative, false)?;
-        ensure!(directory.is_dir(), "search root is not a directory");
+        ensure_directory_is_stable(&directory, self.project_root())?;
 
         const MAX_SEARCH_FILES: usize = 10_000;
         const MAX_SEARCH_DEPTH: usize = 24;
@@ -224,6 +210,7 @@ impl ToolContext {
             if depth > MAX_SEARCH_DEPTH || results.len() >= max_results {
                 continue;
             }
+            ensure_directory_is_stable(&current, &root)?;
             let mut entries = fs::read_dir(&current)
                 .with_context(|| format!("cannot search {}", current.display()))?
                 .collect::<std::io::Result<Vec<_>>>()?;
@@ -265,18 +252,9 @@ impl ToolContext {
                     Ok(path) => path,
                     Err(_) => continue,
                 };
-                let metadata = fs::metadata(&safe_path)?;
-                if metadata.len() > MAX_SEARCH_FILE_BYTES {
-                    continue;
-                }
-                let mut bytes = Vec::with_capacity(metadata.len() as usize);
-                File::open(&safe_path)?
-                    .take(MAX_SEARCH_FILE_BYTES + 1)
-                    .read_to_end(&mut bytes)?;
-                if bytes.len() as u64 > MAX_SEARCH_FILE_BYTES {
-                    continue;
-                }
-                let Ok(contents) = String::from_utf8(bytes) else {
+                let Ok(contents) =
+                    read_regular_utf8_file(&safe_path, MAX_SEARCH_FILE_BYTES as usize)
+                else {
                     continue;
                 };
                 for (index, line) in contents.lines().enumerate() {
@@ -312,18 +290,7 @@ impl ToolContext {
     /// Secret paths are still rejected and the patch is bounded to 2 MiB.
     pub fn read_patch_file(&self, relative: impl AsRef<Path>) -> Result<String> {
         let path = self.policy.resolve_project_path(relative, false)?;
-        let metadata = fs::metadata(&path)?;
-        ensure!(metadata.is_file(), "patch path is not a regular file");
-        ensure!(
-            metadata.len() <= WRITE_LIMIT as u64,
-            "patch file exceeds 2 MiB"
-        );
-        let mut bytes = Vec::with_capacity(metadata.len() as usize);
-        File::open(&path)?
-            .take(WRITE_LIMIT as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        ensure!(bytes.len() <= WRITE_LIMIT, "patch file grew beyond 2 MiB");
-        String::from_utf8(bytes).context("patch file is not UTF-8 text")
+        read_regular_utf8_file(&path, WRITE_LIMIT).context("patch file is not valid UTF-8 text")
     }
 
     /// Validate every hunk against the current files and return a content-free preview.
@@ -386,24 +353,24 @@ impl ToolContext {
             let grant = grants
                 .remove(&item.path)
                 .context("missing approval for patch target")?;
-            match self.write_file(&item.path, &item.contents, Some(grant)) {
+            match self.write_file_if_unchanged(
+                &item.path,
+                &item.contents,
+                &item.original,
+                grant,
+            ) {
                 Ok(receipt) => {
                     let Some(backup) = receipt.backup else {
-                        let mut rollback_errors = rollback_patch_receipts(&receipts);
-                        if let Err(remove_error) = fs::remove_file(&receipt.path) {
-                            rollback_errors.push(format!(
-                                "cannot remove newly-created {}: {remove_error}",
-                                receipt.path.display()
-                            ));
-                        }
+                        let rollback_errors =
+                            rollback_patch_receipts(&receipts, self.project_root());
                         if rollback_errors.is_empty() {
                             bail!(
-                                "patch target {} disappeared before checkpointing; earlier changes were rolled back",
+                                "patch target {} was written without an original checkpoint; no automatic deletion was attempted",
                                 receipt.path.display()
                             );
                         }
                         bail!(
-                            "patch target {} disappeared before checkpointing; rollback errors: {}",
+                            "patch target {} was written without an original checkpoint; rollback errors: {}",
                             receipt.path.display(),
                             rollback_errors.join("; ")
                         );
@@ -413,10 +380,12 @@ impl ToolContext {
                         backup,
                         additions: item.additions,
                         removals: item.removals,
+                        original_contents: item.original,
+                        expected_contents: item.contents,
                     });
                 }
                 Err(error) => {
-                    let rollback_errors = rollback_patch_receipts(&receipts);
+                    let rollback_errors = rollback_patch_receipts(&receipts, self.project_root());
                     if rollback_errors.is_empty() {
                         return Err(error).context(
                             "patch application failed; earlier file changes were rolled back",
@@ -434,25 +403,26 @@ impl ToolContext {
 
     fn prepare_unified_patch(&self, patch: &str) -> Result<Vec<PreparedPatch>> {
         let parsed = parse_unified_patch(patch)?;
+        ensure!(
+            parsed.len() <= MAX_PATCH_FILES,
+            "patch changes more than {MAX_PATCH_FILES} files"
+        );
         let mut prepared = Vec::with_capacity(parsed.len());
+        let mut total_bytes = 0usize;
         for file_patch in parsed {
             let target = self.policy.resolve_project_path(&file_patch.path, false)?;
-            let metadata = fs::metadata(&target)?;
-            ensure!(metadata.is_file(), "patch target is not a regular file");
-            ensure!(
-                metadata.len() <= WRITE_LIMIT as u64,
-                "patch target exceeds 2 MiB"
-            );
-            let mut bytes = Vec::with_capacity(metadata.len() as usize);
-            File::open(&target)?
-                .take(WRITE_LIMIT as u64 + 1)
-                .read_to_end(&mut bytes)?;
-            ensure!(bytes.len() <= WRITE_LIMIT, "patch target grew beyond 2 MiB");
-            ensure!(!bytes.contains(&0), "binary files cannot be patched");
-            let original = String::from_utf8(bytes)
-                .with_context(|| format!("patch target {} is not UTF-8", target.display()))?;
+            let original = read_regular_utf8_file(&target, WRITE_LIMIT)
+                .with_context(|| format!("cannot safely read patch target {}", target.display()))?;
             let contents = apply_patch_hunks(&original, &file_patch.hunks)?;
             ensure!(contents.len() <= WRITE_LIMIT, "patched file exceeds 2 MiB");
+            total_bytes = total_bytes
+                .checked_add(original.len())
+                .and_then(|total| total.checked_add(contents.len()))
+                .context("aggregate patch size overflow")?;
+            ensure!(
+                total_bytes <= MAX_PATCH_TOTAL_BYTES,
+                "aggregate original and patched contents exceed 32 MiB"
+            );
             ensure!(contents != original, "patch contains no effective changes");
             let additions = file_patch
                 .hunks
@@ -468,6 +438,7 @@ impl ToolContext {
                 .count();
             prepared.push(PreparedPatch {
                 path: file_patch.path,
+                original,
                 contents,
                 additions,
                 removals,
@@ -484,7 +455,38 @@ impl ToolContext {
         contents: &str,
         approval: Option<ApprovalGrant>,
     ) -> Result<WriteReceipt> {
+        self.write_file_inner(relative, contents, None, approval)
+    }
+
+    fn write_file_if_unchanged(
+        &self,
+        relative: impl AsRef<Path>,
+        contents: &str,
+        expected_original: &str,
+        approval: ApprovalGrant,
+    ) -> Result<WriteReceipt> {
+        self.write_file_inner(
+            relative,
+            contents,
+            Some(expected_original),
+            Some(approval),
+        )
+    }
+
+    fn write_file_inner(
+        &self,
+        relative: impl AsRef<Path>,
+        contents: &str,
+        expected_original: Option<&str>,
+        approval: Option<ApprovalGrant>,
+    ) -> Result<WriteReceipt> {
         ensure!(contents.len() <= WRITE_LIMIT, "write content exceeds 2 MiB");
+        if let Some(expected) = expected_original {
+            ensure!(
+                expected.len() <= WRITE_LIMIT,
+                "expected original content exceeds 2 MiB"
+            );
+        }
         let relative = relative.as_ref();
         let label = relative.to_string_lossy().into_owned();
         self.policy
@@ -492,18 +494,30 @@ impl ToolContext {
         let target = self.policy.resolve_project_path(relative, true)?;
         let parent = target.parent().context("target has no parent")?;
         ensure!(parent.is_dir(), "target parent is not a directory");
-        let existing = match fs::symlink_metadata(&target) {
+        let existing_metadata = match fs::symlink_metadata(&target) {
             Ok(meta) => {
                 ensure!(
                     !meta.file_type().is_symlink(),
                     "refusing to replace symbolic link"
                 );
                 ensure!(meta.is_file(), "target exists and is not a regular file");
-                true
+                Some(meta)
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
+        let existing = existing_metadata.is_some();
+        let original_permissions = existing_metadata.map(|meta| meta.permissions());
+
+        if let Some(expected) = expected_original {
+            ensure!(existing, "patch target disappeared after it was prepared");
+            let current = read_regular_utf8_file(&target, WRITE_LIMIT)?;
+            ensure!(
+                current == expected,
+                "patch target changed concurrently; refusing to overwrite newer contents"
+            );
+        }
+        ensure_parent_is_stable(parent, self.project_root())?;
 
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -522,16 +536,25 @@ impl ToolContext {
             .create_new(true)
             .open(&temporary)
             .with_context(|| format!("cannot create temporary file {}", temporary.display()))?;
-        if let Err(error) = file
-            .write_all(contents.as_bytes())
-            .and_then(|_| file.sync_all())
-        {
+        let write_result = file.write_all(contents.as_bytes()).and_then(|_| {
+            if let Some(permissions) = &original_permissions {
+                file.set_permissions(permissions.clone())?;
+            }
+            file.sync_all()
+        });
+        if let Err(error) = write_result {
             let _ = fs::remove_file(&temporary);
             return Err(error)
                 .with_context(|| format!("cannot write temporary file {}", temporary.display()));
         }
         drop(file);
 
+        if existing
+            && let Err(error) = ensure_parent_is_stable(parent, self.project_root())
+        {
+            let _ = fs::remove_file(&temporary);
+            return Err(error);
+        }
         let backup = if existing {
             match self.create_backup(&target, file_name, nonce) {
                 Ok(path) => Some(path),
@@ -544,15 +567,51 @@ impl ToolContext {
             None
         };
 
+        if let (Some(expected), Some(checkpoint)) = (expected_original, backup.as_ref()) {
+            let checkpoint_contents = match read_regular_utf8_file(checkpoint, WRITE_LIMIT) {
+                Ok(contents) => contents,
+                Err(error) => {
+                    let _ = fs::remove_file(&temporary);
+                    let recovery = restore_checkpoint_if_target_missing(checkpoint, &target, self.project_root());
+                    return Err(error).context(format!(
+                        "cannot verify original file after checkpoint; {recovery}"
+                    ));
+                }
+            };
+            if checkpoint_contents != expected {
+                let _ = fs::remove_file(&temporary);
+                let recovery = restore_checkpoint_if_target_missing(checkpoint, &target, self.project_root());
+                bail!(
+                    "patch target changed during checkpoint; refusing to overwrite newer contents; {recovery}"
+                );
+            }
+        }
+
+        if let Err(error) = ensure_parent_is_stable(parent, self.project_root()) {
+            let _ = fs::remove_file(&temporary);
+            return Err(error).context(format!(
+                "target parent changed after checkpoint; recover the original from {}",
+                backup.as_ref().map_or_else(|| "(no checkpoint)".to_owned(), |path| path.display().to_string())
+            ));
+        }
+        match fs::symlink_metadata(&target) {
+            Ok(_) => {
+                let _ = fs::remove_file(&temporary);
+                bail!(
+                    "target reappeared during patch; refusing to overwrite it; original remains at checkpoint {}",
+                    backup.as_ref().map_or_else(|| "(no checkpoint)".to_owned(), |path| path.display().to_string())
+                );
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                let _ = fs::remove_file(&temporary);
+                return Err(error).context("cannot verify target path before final replacement");
+            }
+        }
+
         if let Err(error) = fs::rename(&temporary, &target) {
             let recovery = match &backup {
-                Some(path) => match fs::rename(path, &target) {
-                    Ok(()) => "the original file was restored".to_owned(),
-                    Err(restore_error) => format!(
-                        "RESTORE FAILED ({restore_error}); original file remains at checkpoint {}",
-                        path.display()
-                    ),
-                },
+                Some(path) => restore_checkpoint_if_target_missing(path, &target, self.project_root()),
                 None => "the target did not previously exist".to_owned(),
             };
             let _ = fs::remove_file(&temporary);
@@ -723,6 +782,80 @@ impl ToolContext {
     }
 }
 
+fn ensure_directory_is_stable(directory: &Path, project_root: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(directory)
+        .with_context(|| format!("cannot inspect directory {}", directory.display()))?;
+    ensure!(
+        !metadata.file_type().is_symlink() && metadata.is_dir(),
+        "{} is not a real directory",
+        directory.display()
+    );
+    let canonical = directory
+        .canonicalize()
+        .with_context(|| format!("cannot resolve directory {}", directory.display()))?;
+    ensure!(
+        canonical == directory && canonical.starts_with(project_root),
+        "directory changed or escaped the canonical project root"
+    );
+    Ok(())
+}
+
+fn read_regular_utf8_file(path: &Path, max_bytes: usize) -> Result<String> {
+    let bytes = wb_safety::read_regular_file_bounded(path, max_bytes as u64)?;
+    ensure!(!bytes.contains(&0), "{} contains binary NUL bytes", path.display());
+    String::from_utf8(bytes).with_context(|| format!("{} is not UTF-8 text", path.display()))
+}
+
+fn ensure_parent_is_stable(parent: &Path, project_root: &Path) -> Result<()> {
+    let canonical_parent = parent
+        .canonicalize()
+        .with_context(|| format!("cannot resolve target parent {}", parent.display()))?;
+    ensure!(
+        canonical_parent == parent && canonical_parent.starts_with(project_root),
+        "target parent changed or escaped the canonical project root"
+    );
+    Ok(())
+}
+
+fn restore_checkpoint_if_target_missing(
+    backup: &Path,
+    target: &Path,
+    project_root: &Path,
+) -> String {
+    let Some(parent) = target.parent() else {
+        return format!(
+            "target has no parent; original remains at checkpoint {}",
+            backup.display()
+        );
+    };
+    if let Err(error) = ensure_parent_is_stable(parent, project_root) {
+        return format!(
+            "target parent is no longer trusted ({error:#}); original remains at checkpoint {}",
+            backup.display()
+        );
+    }
+
+    match fs::symlink_metadata(target) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match fs::rename(backup, target) {
+                Ok(()) => "the checkpoint was restored to the original path".to_owned(),
+                Err(restore_error) => format!(
+                    "RESTORE FAILED ({restore_error}); original remains at checkpoint {}",
+                    backup.display()
+                ),
+            }
+        }
+        Ok(_) => format!(
+            "target now exists; original remains at checkpoint {}",
+            backup.display()
+        ),
+        Err(error) => format!(
+            "cannot inspect target ({error}); original remains at checkpoint {}",
+            backup.display()
+        ),
+    }
+}
+
 fn parse_unified_patch(patch: &str) -> Result<Vec<ParsedPatch>> {
     ensure!(!patch.trim().is_empty(), "patch cannot be empty");
     ensure!(patch.len() <= WRITE_LIMIT, "patch exceeds 2 MiB");
@@ -830,6 +963,10 @@ fn parse_unified_patch(patch: &str) -> Result<Vec<ParsedPatch>> {
         ensure!(
             index >= lines.len() || !lines[index].starts_with("\\ No newline at end of file"),
             "patches with no-newline markers are not supported"
+        );
+        ensure!(
+            files.len() < MAX_PATCH_FILES,
+            "patch changes more than {MAX_PATCH_FILES} files"
         );
         files.push(ParsedPatch {
             path: old_path,
@@ -993,19 +1130,84 @@ fn apply_patch_hunks(source: &str, hunks: &[PatchHunk]) -> Result<String> {
     Ok(result)
 }
 
-fn rollback_patch_receipts(receipts: &[PatchReceipt]) -> Vec<String> {
+fn rollback_patch_receipts(receipts: &[PatchReceipt], project_root: &Path) -> Vec<String> {
     let mut errors = Vec::new();
     for receipt in receipts.iter().rev() {
-        if receipt.path.exists()
-            && let Err(error) = fs::remove_file(&receipt.path)
-        {
-            errors.push(format!("cannot remove {}: {error}", receipt.path.display()));
+        let Some(parent) = receipt.path.parent() else {
+            errors.push(format!("{} has no parent; checkpoint preserved", receipt.path.display()));
+            continue;
+        };
+        if let Err(error) = ensure_parent_is_stable(parent, project_root) {
+            errors.push(format!(
+                "cannot safely roll back {} ({error:#}); checkpoint preserved at {}",
+                receipt.path.display(),
+                receipt.backup.display()
+            ));
             continue;
         }
+        match fs::symlink_metadata(&receipt.path) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() || !metadata.is_file() {
+                    errors.push(format!(
+                        "refusing to replace changed/non-regular {} during rollback; checkpoint preserved at {}",
+                        receipt.path.display(),
+                        receipt.backup.display()
+                    ));
+                    continue;
+                }
+                match read_regular_utf8_file(&receipt.backup, WRITE_LIMIT) {
+                    Ok(original) if original == receipt.original_contents => {}
+                    Ok(_) => {
+                        errors.push(format!(
+                            "checkpoint for {} changed unexpectedly; refusing rollback and preserving both paths",
+                            receipt.path.display()
+                        ));
+                        continue;
+                    }
+                    Err(error) => {
+                        errors.push(format!(
+                            "cannot verify checkpoint for {}: {error:#}; preserving both paths",
+                            receipt.path.display()
+                        ));
+                        continue;
+                    }
+                }
+                match read_regular_utf8_file(&receipt.path, WRITE_LIMIT) {
+                    Ok(current) if current == receipt.expected_contents => {}
+                    Ok(_) => {
+                        errors.push(format!(
+                            "{} changed after WB Code wrote it; checkpoint preserved at {}",
+                            receipt.path.display(),
+                            receipt.backup.display()
+                        ));
+                        continue;
+                    }
+                    Err(error) => {
+                        errors.push(format!(
+                            "cannot verify {} before rollback: {error:#}; checkpoint preserved at {}",
+                            receipt.path.display(),
+                            receipt.backup.display()
+                        ));
+                        continue;
+                    }
+                }
+                if let Err(error) = fs::remove_file(&receipt.path) {
+                    errors.push(format!("cannot remove {}: {error}", receipt.path.display()));
+                    continue;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                errors.push(format!("cannot inspect {}: {error}", receipt.path.display()));
+                continue;
+            }
+        }
+
         if let Err(error) = fs::rename(&receipt.backup, &receipt.path) {
             errors.push(format!(
-                "cannot restore {} from {}: {error}",
+                "cannot restore {} from {}: {error}; checkpoint remains at {}",
                 receipt.path.display(),
+                receipt.backup.display(),
                 receipt.backup.display()
             ));
         }
@@ -1234,6 +1436,147 @@ index 1111111..2222222 100644
         assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "ALPHA\n");
         assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(), "BRAVO\n");
         assert!(receipts.iter().all(|receipt| receipt.backup.exists()));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn conditional_patch_write_refuses_concurrent_modification() {
+        let root = root();
+        fs::write(root.join("main.rs"), "original\\n").unwrap();
+        let tools = ToolContext::new(&root).unwrap();
+        let grant = tools.approve_file_write_after_confirmation("main.rs");
+        fs::write(root.join("main.rs"), "newer editor contents\\n").unwrap();
+
+        let result = tools.write_file_if_unchanged(
+            "main.rs",
+            "patched\\n",
+            "original\\n",
+            grant,
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            fs::read_to_string(root.join("main.rs")).unwrap(),
+            "newer editor contents\\n"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_preserves_existing_unix_permission_bits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = root();
+        fs::write(root.join("script.sh"), "#!/bin/sh\\necho old\\n").unwrap();
+        fs::set_permissions(root.join("script.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        let tools = ToolContext::new(&root).unwrap();
+        let grant = tools.approve_file_write_after_confirmation("script.sh");
+        tools
+            .write_file("script.sh", "#!/bin/sh\\necho new\\n", Some(grant))
+            .unwrap();
+        let mode = fs::metadata(root.join("script.sh")).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rollback_refuses_to_overwrite_concurrent_editor_changes() {
+        let root = root();
+        let target = root.join("main.rs");
+        let backup = root.join("original.bak");
+        fs::write(&target, "edited by another process\\n").unwrap();
+        fs::write(&backup, "before WB Code\\n").unwrap();
+        let receipt = PatchReceipt {
+            path: target.clone(),
+            backup: backup.clone(),
+            additions: 1,
+            removals: 1,
+            original_contents: "before WB Code\\n".to_owned(),
+            expected_contents: "written by WB Code\\n".to_owned(),
+        };
+
+        let errors = rollback_patch_receipts(&[receipt], &root);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("changed after WB Code wrote it"));
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "edited by another process\\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&backup).unwrap(),
+            "before WB Code\\n"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rollback_refuses_to_restore_a_modified_checkpoint() {
+        let root = root();
+        let target = root.join("main.rs");
+        let backup = root.join("original.bak");
+        fs::write(&target, "written by WB Code\\n").unwrap();
+        fs::write(&backup, "tampered checkpoint\\n").unwrap();
+        let receipt = PatchReceipt {
+            path: target.clone(),
+            backup: backup.clone(),
+            additions: 1,
+            removals: 1,
+            original_contents: "before WB Code\\n".to_owned(),
+            expected_contents: "written by WB Code\\n".to_owned(),
+        };
+
+        let errors = rollback_patch_receipts(&[receipt], &root);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("checkpoint"));
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "written by WB Code\\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&backup).unwrap(),
+            "tampered checkpoint\\n"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rollback_restores_checkpoint_when_patched_contents_are_unchanged() {
+        let root = root();
+        let target = root.join("main.rs");
+        let backup = root.join("original.bak");
+        fs::write(&target, "written by WB Code\\n").unwrap();
+        fs::write(&backup, "before WB Code\\n").unwrap();
+        let receipt = PatchReceipt {
+            path: target.clone(),
+            backup: backup.clone(),
+            additions: 1,
+            removals: 1,
+            original_contents: "before WB Code\\n".to_owned(),
+            expected_contents: "written by WB Code\\n".to_owned(),
+        };
+
+        assert!(rollback_patch_receipts(&[receipt], &root).is_empty());
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "before WB Code\\n"
+        );
+        assert!(!backup.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unified_patch_rejects_more_than_the_file_limit() {
+        let root = root();
+        let tools = ToolContext::new(&root).unwrap();
+        let mut patch = String::new();
+        for index in 0..=MAX_PATCH_FILES {
+            let name = format!("file-{index}.txt");
+            fs::write(root.join(&name), "old\n").unwrap();
+            patch.push_str(&format!(
+                "--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-old\n+new\n"
+            ));
+        }
+        assert!(tools.preview_unified_patch(&patch).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 

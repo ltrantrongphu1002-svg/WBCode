@@ -1,8 +1,72 @@
 //! Independent, model-external policy checks for project paths and actions.
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, bail, ensure};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+
+/// Read a bounded regular file without following a leaf symlink.
+/// On Unix, device/inode are compared before and after open to detect path swaps.
+pub fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+    ensure!(max_bytes < u64::MAX, "file size limit is too large");
+    let parent = path.parent().context("file path has no parent")?;
+    let canonical_parent = parent
+        .canonicalize()
+        .with_context(|| format!("cannot resolve file parent {}", parent.display()))?;
+    ensure!(
+        canonical_parent == parent,
+        "file parent changed while accessing {}",
+        path.display()
+    );
+
+    let path_metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("cannot inspect {}", path.display()))?;
+    ensure!(
+        !path_metadata.file_type().is_symlink() && path_metadata.is_file(),
+        "{} is not a regular non-symlink file",
+        path.display()
+    );
+    ensure!(
+        path_metadata.len() <= max_bytes,
+        "{} exceeds the configured file limit",
+        path.display()
+    );
+
+    let mut file =
+        File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let opened_metadata = file.metadata()?;
+    ensure!(opened_metadata.is_file(), "{} is not a regular file", path.display());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(
+            path_metadata.dev() == opened_metadata.dev()
+                && path_metadata.ino() == opened_metadata.ino(),
+            "{} changed while it was being opened",
+            path.display()
+        );
+    }
+    #[cfg(not(unix))]
+    ensure!(
+        path_metadata.len() == opened_metadata.len()
+            && path_metadata.modified().ok() == opened_metadata.modified().ok(),
+        "{} changed while it was being opened",
+        path.display()
+    );
+
+    let capacity = usize::try_from(opened_metadata.len())
+        .context("file size does not fit in memory address space")?;
+    let mut bytes = Vec::with_capacity(capacity);
+    file.take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    ensure!(
+        bytes.len() as u64 <= max_bytes,
+        "{} grew beyond the configured file limit",
+        path.display()
+    );
+    Ok(bytes)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ActionKind {
@@ -431,6 +495,39 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         path
     }
+    #[test]
+    fn bounded_reader_enforces_size_limits() {
+        let root = root();
+        let path = root.join("source.rs");
+        fs::write(&path, "safe source").unwrap();
+        assert_eq!(
+            read_regular_file_bounded(&path, 32).unwrap(),
+            b"safe source"
+        );
+        assert!(read_regular_file_bounded(&path, 4).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_reader_rejects_leaf_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let root = root();
+        let outside = root.parent().unwrap().join(format!(
+            "wb-safety-outside-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let link = root.join("link.txt");
+        fs::write(&outside, "outside").unwrap();
+        symlink(&outside, &link).unwrap();
+        assert!(read_regular_file_bounded(&link, 1024).is_err());
+        fs::remove_file(&link).unwrap();
+        fs::remove_file(outside).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn paths_reject_traversal_and_secrets() {
         let root = root();

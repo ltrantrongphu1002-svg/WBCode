@@ -459,10 +459,23 @@ fn run_code_task(
             .find(|agent| agent.role == AgentRole::Verifier)
             .map(|agent| agent.output.as_str())
             .context("Verifier output is missing")?;
-        apply_agent_patch(&project, implementer_output, verifier_output)?;
+        ensure_apply_snapshot_complete(result.snapshot.truncated, result.snapshot.files_included)?;
+        apply_agent_patch(&result.snapshot.root, implementer_output, verifier_output)?;
     } else {
         eprintln!("Chế độ mặc định chỉ phân tích; dùng --apply để bật quy trình duyệt patch.");
     }
+    Ok(())
+}
+
+fn ensure_apply_snapshot_complete(truncated: bool, files_included: usize) -> Result<()> {
+    anyhow::ensure!(
+        !truncated,
+        "--apply is blocked because the project snapshot was truncated; narrow the project or increase snapshot capacity first"
+    );
+    anyhow::ensure!(
+        files_included > 0,
+        "--apply is blocked because no project source files were included in the snapshot"
+    );
     Ok(())
 }
 
@@ -1079,6 +1092,13 @@ mod tests {
                 action: ToolAction::Exec { .. }
             }
         ));
+    }
+
+    #[test]
+    fn apply_requires_a_complete_non_empty_snapshot() {
+        assert!(ensure_apply_snapshot_complete(true, 10).is_err());
+        assert!(ensure_apply_snapshot_complete(false, 0).is_err());
+        assert!(ensure_apply_snapshot_complete(false, 1).is_ok());
     }
 
     #[test]
