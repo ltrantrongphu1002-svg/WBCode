@@ -31,6 +31,8 @@ The model, source files, command output, repository metadata, and retrieved docu
 
 The patch CLI validates all unified-diff context before showing a per-file summary, then asks for the exact word `APPLY`. It applies only existing UTF-8 files, requires an exact-path approval for every file, checkpoints each previous version, and attempts to roll back earlier writes if a later write fails. It rejects fuzzy matches, path traversal, renames, creates/deletes, binary files, mixed line endings, and no-newline markers. This is best-effort rollback, not crash-atomic multi-file transaction support.
 
+The optional `wb code --apply` mode uses all five roles over the same model. Implementer must produce one unified diff, Reviewer must inspect it, and Verifier must end with `PATCH_STATUS: READY` before a deterministic preview is shown. A separate exact `APPLY` confirmation is required before checkpointed writes. This model status is a workflow gate, not a security boundary; the diff parser, exact-path grants, and human confirmation remain authoritative. Build/test commands are not automatically run.
+
 The CLI asks for the exact word `YES` before executing commands classified as requiring approval. Only narrowly parameterized Git status and branch-list queries can run without approval. Git diff/log/show require approval because repository-local configuration can activate external helpers; Git fsmonitor is explicitly disabled for managed Git invocations. Denied commands fail closed.
 
 ## Alternatives considered

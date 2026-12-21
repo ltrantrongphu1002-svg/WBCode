@@ -11,8 +11,8 @@ use wb_llm::{GenerationOptions, GenerationStats, LocalModel};
 
 /// Maximum number of logical coding agents in one workflow.
 pub const MAX_CODE_AGENTS: usize = 5;
-const MAX_HANDOFF_CHARS: usize = 8_000;
-const MAX_OUTPUT_CHARS_PER_HANDOFF: usize = 1_800;
+const MAX_HANDOFF_CHARS: usize = 24_000;
+const MAX_OUTPUT_CHARS_PER_HANDOFF: usize = 12_000;
 
 /// Specialized coding roles. They all use the same loaded model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -50,13 +50,13 @@ impl AgentRole {
                 "Trace the relevant implementation from the supplied source snapshot. Identify exact files, APIs, data flow, ownership/lifetimes, error paths, and existing conventions. Distinguish facts visible in source from hypotheses. Do not invent files, symbols, or behavior."
             }
             Self::Implementer => {
-                "Propose a concrete implementation that fits the existing architecture. Prefer small cohesive changes, safe Rust, clear ownership, explicit errors, deterministic behavior, and tests. Show file-scoped code or unified diffs when enough source is present. Do not claim edits were applied."
+                "Propose a concrete implementation that fits the existing architecture. Prefer small cohesive changes, safe Rust, clear ownership, explicit errors, deterministic behavior, and tests. When the supplied snapshot is sufficient, put all proposed file edits in exactly one fenced diff block containing a standard unified diff for existing UTF-8 text files only. Include diff --git, --- a/path, +++ b/path headers and exact context lines. Do not create, delete, rename, or modify paths outside the project. Keep prose outside the diff block. If the snapshot is insufficient, do not fabricate a diff. Never claim edits were applied."
             }
             Self::Reviewer => {
-                "Act as a skeptical senior reviewer. Try to falsify the proposal: inspect correctness, edge cases, panic paths, resource usage, concurrency, security boundaries, API compatibility, migrations, and tests. Classify findings as Blocker, Critical, Major, Minor, or Info. For every finding give affected path/symbol, concrete failure scenario, impact, and minimal fix. Report only actionable findings supported by source evidence. Do not rubber-stamp."
+                "Act as a skeptical senior reviewer. Inspect the complete proposed unified diff if present, then try to falsify it: inspect correctness, context matching, edge cases, panic paths, resource usage, concurrency, security, regressions, API compatibility, migrations, and tests. Treat a missing, malformed, or visibly truncated diff as Blocker. Classify findings as Blocker, Critical, Major, Minor, or Info. For every finding give affected path/symbol, concrete failure scenario, impact, and minimal fix. Report only actionable findings supported by source evidence. Do not rubber-stamp."
             }
             Self::Verifier => {
-                "Consolidate prior work into an engineering decision. Separate verified facts, assumptions, and unresolved risks. Specify exact tests/commands and expected outcomes. Reject unsupported claims, remove duplicate suggestions, and state whether the proposed change is ready, needs fixes, or is blocked."
+                "Consolidate prior work into an engineering decision. Separate verified facts, assumptions, and unresolved risks. Specify exact tests/commands and expected outcomes. Reject unsupported claims and unresolved Blocker/Critical/Major findings. If one complete unified diff is present, all findings are resolved, and no test result is falsely claimed, end with the exact final line PATCH_STATUS: READY. If actionable fixes remain, end with PATCH_STATUS: NEEDS_FIXES. If the diff is absent, truncated, malformed, or cannot be grounded in the snapshot, end with PATCH_STATUS: BLOCKED. READY means ready for human preview only; it does not mean tested or automatically applied. Never claim tests passed unless actual tool output proves it."
             }
         }
     }
@@ -133,9 +133,9 @@ impl AgentTeam {
 
         let mut results = Vec::with_capacity(self.roles.len());
         let context_handoff_budget =
-            ((model.info().context_tokens as usize) / 4).clamp(256, MAX_HANDOFF_CHARS);
+            (model.info().context_tokens as usize).clamp(256, MAX_HANDOFF_CHARS);
         for role in &self.roles {
-            let handoff = build_handoff(&results, context_handoff_budget);
+            let handoff = build_handoff(&results, context_handoff_budget, *role);
             let prompt = build_prompt(*role, task, project_context, &handoff);
             let mut output = String::new();
 
@@ -228,9 +228,24 @@ If a heading has no supported content, say so rather than fabricate it.
     )
 }
 
-fn build_handoff(results: &[AgentResult], max_chars: usize) -> String {
+fn build_handoff(
+    results: &[AgentResult],
+    max_chars: usize,
+    current_role: AgentRole,
+) -> String {
+    let mut ordered = results.iter().rev().collect::<Vec<_>>();
+    if current_role == AgentRole::Verifier {
+        // Keep the complete proposed diff ahead of the review report so the
+        // Verifier can check the exact change rather than a truncated excerpt.
+        ordered.sort_by_key(|result| match result.role {
+            AgentRole::Implementer => 0,
+            AgentRole::Reviewer => 1,
+            _ => 2,
+        });
+    }
+
     let mut handoff = String::new();
-    for result in results.iter().rev() {
+    for result in ordered {
         let header = format!("\n--- {} ---\n", result.role.name());
         let used = handoff.chars().count();
         let remaining = max_chars.saturating_sub(used + header.chars().count());
@@ -328,10 +343,44 @@ mod tests {
                 stats,
             },
         ];
-        let handoff = build_handoff(&results, 256);
+        let handoff = build_handoff(&results, 256, AgentRole::Verifier);
         assert!(handoff.contains(AgentRole::Implementer.name()));
         assert!(!handoff.contains(AgentRole::Architect.name()));
         assert!(handoff.chars().count() <= 256);
+    }
+
+    #[test]
+    fn verifier_handoff_prioritizes_the_complete_implementer_diff() {
+        let stats = GenerationStats {
+            prompt_tokens: 0,
+            generated_tokens: 0,
+            elapsed: std::time::Duration::ZERO,
+            tokens_per_second: 0.0,
+            peak_process_rss_bytes: 0,
+        };
+        let results = vec![
+            AgentResult {
+                role: AgentRole::Architect,
+                output: "A".repeat(2_000),
+                stats: stats.clone(),
+            },
+            AgentResult {
+                role: AgentRole::Implementer,
+                output: format!("DIFF_START{}DIFF_END", "D".repeat(6_000)),
+                stats: stats.clone(),
+            },
+            AgentResult {
+                role: AgentRole::Reviewer,
+                output: "REVIEW_REPORT".to_owned(),
+                stats,
+            },
+        ];
+
+        let handoff = build_handoff(&results, 8_000, AgentRole::Verifier);
+        let diff_position = handoff.find("DIFF_START").unwrap();
+        let review_position = handoff.find("REVIEW_REPORT").unwrap();
+        assert!(diff_position < review_position);
+        assert!(handoff.contains("DIFF_END"));
     }
 
     #[test]
