@@ -193,6 +193,12 @@ enum ToolAction {
         #[arg(long, default_value_t = 100)]
         limit: usize,
     },
+    /// Apply a user-supplied unified diff after preview and explicit approval.
+    ApplyPatch {
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        patch_file: PathBuf,
+    },
     /// Show Git status without invoking a shell.
     Status {
         #[arg(long, default_value = ".")]
@@ -510,6 +516,49 @@ fn run_tools(action: ToolAction) -> Result<()> {
             }
             if results.is_empty() {
                 println!("Không tìm thấy kết quả phù hợp.");
+            }
+            Ok(())
+        }
+        ToolAction::ApplyPatch {
+            project,
+            patch_file,
+        } => {
+            let tools = ToolContext::new(&project)?;
+            let patch = tools.read_patch_file(&patch_file)?;
+            let preview = tools.preview_unified_patch(&patch)?;
+            println!("Patch hợp lệ: {} file sẽ thay đổi.", preview.len());
+            for file in &preview {
+                println!(
+                    "{} (+{}, -{})",
+                    file.path.display(),
+                    file.additions,
+                    file.removals
+                );
+            }
+            eprint!("Gõ APPLY để áp dụng toàn bộ patch: ");
+            let mut confirmation = String::new();
+            std::io::stdin().read_line(&mut confirmation)?;
+            if confirmation.trim() != "APPLY" {
+                anyhow::bail!("đã hủy: người dùng chưa phê duyệt patch");
+            }
+            let approvals = preview
+                .iter()
+                .map(|file| {
+                    (
+                        file.path.clone(),
+                        tools.approve_file_write_after_confirmation(&file.path),
+                    )
+                })
+                .collect();
+            let receipts = tools.apply_unified_patch(&patch, approvals)?;
+            for receipt in &receipts {
+                println!(
+                    "Đã cập nhật {} (+{}, -{}); backup: {}",
+                    receipt.path.display(),
+                    receipt.additions,
+                    receipt.removals,
+                    receipt.backup.display()
+                );
             }
             Ok(())
         }
@@ -879,6 +928,25 @@ mod tests {
             exec.command,
             Commands::Tools {
                 action: ToolAction::Exec { .. }
+            }
+        ));
+    }
+
+    #[test]
+    fn parses_tools_apply_patch_command() {
+        let cli = Cli::try_parse_from([
+            "wb",
+            "tools",
+            "apply-patch",
+            "--project",
+            ".",
+            "changes.diff",
+        ])
+        .expect("tools apply-patch command should parse");
+        assert!(matches!(
+            cli.command,
+            Commands::Tools {
+                action: ToolAction::ApplyPatch { .. }
             }
         ));
     }

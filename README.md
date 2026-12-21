@@ -114,6 +114,7 @@ The CLI can inspect a project without invoking a model:
 wb tools list --project . src
 wb tools read --project . crates/wb-core/src/config.rs
 wb tools search "TODO" --project . --path crates --limit 100
+wb tools apply-patch --project . changes.diff
 wb tools status --project .
 ```
 
@@ -123,7 +124,7 @@ Direct process execution uses an executable and argument vector, never a shell c
 wb tools exec --project . -- cargo test --workspace
 ```
 
-Only a narrow Git status query (and local branch-name listing) is allowed without approval. Git diff/log/show and other operations require typing `YES` because repository-local Git configuration can activate external helpers. Build/test and unknown programs also require approval. Shell interpreters, common network utilities, Git network operations, destructive filesystem commands, `git clean`, and `git reset --hard` are denied. File writes through the library require an approval grant that is bound to the exact action and project-relative target; replacing an existing file creates a backup under `.wb/checkpoints`.
+A manually supplied unified diff can be previewed and applied with `wb tools apply-patch --project . changes.diff`; the CLI checks every context line, asks for the exact word `APPLY`, checkpoints each file and attempts group rollback on ordinary write errors. This first patch engine modifies existing UTF-8 text files only; it does not create/delete/rename files, accept fuzzy context, or auto-apply model output. Only a narrow Git status query (and local branch-name listing) is allowed without approval. Git diff/log/show and other operations require typing `YES` because repository-local Git configuration can activate external helpers. Build/test and unknown programs also require approval. Shell interpreters, common network utilities, Git network operations, destructive filesystem commands, `git clean`, and `git reset --hard` are denied. File writes through the library require an approval grant that is bound to the exact action and project-relative target; replacing an existing file creates a backup under `.wb/checkpoints`.
 
 This is a policy-gated process runner, **not an OS sandbox**. An approved build or test can execute repository scripts with the current user's filesystem permissions. Process timeouts kill the direct child; they are not a kernel-enforced process-tree or resource boundary. Use operating-system sandboxing for untrusted repositories.
 
@@ -205,7 +206,7 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 - The memory guard is cooperative and does not enforce a hard RSS ceiling. Auto mode reserves 1 GiB for the OS, but actual native allocations can still spike between RSS samples.
 - No model is bundled or downloaded automatically; users supply one licensed GGUF file.
 - No official cross-platform native inference build has been validated on Windows/macOS yet.
-- The coding workflow still analyzes a read-only source snapshot; it does not automatically apply model-proposed edits. The tool library has approval-gated file replacement, but the five-role agent loop is not yet connected to automatic patch application.
+- The coding workflow still analyzes a read-only source snapshot; it does not automatically apply model-proposed edits. The CLI can apply a user-supplied unified diff after explicit confirmation, but the five-role agent loop is not yet connected to automatic patch proposal or patch application.
 - OS-enforced sandboxing, process-tree limits, and a network firewall are not implemented. The current runner is bounded and approval-gated, but approved project commands execute with the user's operating-system permissions.
 - Index/RAG, MCP, browser integration, GUI, and TUI remain future implementation phases.
 - Linux CI is not a substitute for Windows/macOS build tests.

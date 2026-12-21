@@ -26,7 +26,10 @@ The model, source files, command output, repository metadata, and retrieved docu
 - `wb tools list --project . src`
 - `wb tools read --project . crates/wb-core/src/config.rs`
 - `wb tools status --project .`
+- `wb tools apply-patch --project . changes.diff`
 - `wb tools exec --project . -- cargo test --workspace`
+
+The patch CLI validates all unified-diff context before showing a per-file summary, then asks for the exact word `APPLY`. It applies only existing UTF-8 files, requires an exact-path approval for every file, checkpoints each previous version, and attempts to roll back earlier writes if a later write fails. It rejects fuzzy matches, path traversal, renames, creates/deletes, binary files, mixed line endings, and no-newline markers. This is best-effort rollback, not crash-atomic multi-file transaction support.
 
 The CLI asks for the exact word `YES` before executing commands classified as requiring approval. Only narrowly parameterized Git status and branch-list queries can run without approval. Git diff/log/show require approval because repository-local configuration can activate external helpers; Git fsmonitor is explicitly disabled for managed Git invocations. Denied commands fail closed.
 
@@ -49,4 +52,4 @@ The CLI asks for the exact word `YES` before executing commands classified as re
 
 Unit tests cover path traversal, protected filenames, missing-leaf handling, action-bound approvals, command denial/approval classification, credential redaction, bounded reads and recursive search, and checkpointed writes. Workspace CI remains responsible for formatting, Clippy, full tests, CLI smoke tests, the single-model architecture check, and RustSec audit.
 
-No OS sandbox, network firewall, process-tree controller, or automatic agent-driven patch application is claimed by this ADR.
+No OS sandbox, network firewall, process-tree controller, or automatic agent-driven patch application is claimed by this ADR. The manually approved unified-diff command is a separate user-driven tool.
