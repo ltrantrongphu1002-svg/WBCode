@@ -272,7 +272,7 @@ fn is_sensitive_component(component: &std::ffi::OsStr) -> bool {
     name == ".git"
         || name == ".wb"
         || name == ".env"
-        || name.starts_with(".env.")
+        || (name.starts_with(".env.") && name != ".env.example")
         || name == ".ssh"
         || name == ".aws"
         || name == "credentials"
@@ -419,6 +419,8 @@ mod tests {
         let policy = PolicyEngine::new(&root).unwrap();
         assert!(policy.resolve_project_path("../outside", false).is_err());
         assert!(policy.resolve_project_path(".env", false).is_err());
+        fs::write(root.join(".env.example"), "API_BASE_URL=https://example.invalid").unwrap();
+        assert!(policy.resolve_project_path(".env.example", false).is_ok());
         assert!(policy.resolve_project_path(".git/config", false).is_err());
         fs::remove_dir_all(root).unwrap();
     }
