@@ -841,18 +841,13 @@ fn ensure_prepared_matches_snapshot(
     fingerprints: &[(PathBuf, [u8; 32])],
 ) -> Result<()> {
     for item in prepared {
-        let mut matches = fingerprints
-            .iter()
-            .filter(|(path, _)| path == &item.path);
-        let expected = matches
-            .next()
-            .map(|(_, digest)| digest)
-            .with_context(|| {
-                format!(
-                    "{} was not present in the model source snapshot",
-                    item.path.display()
-                )
-            })?;
+        let mut matches = fingerprints.iter().filter(|(path, _)| path == &item.path);
+        let expected = matches.next().map(|(_, digest)| digest).with_context(|| {
+            format!(
+                "{} was not present in the model source snapshot",
+                item.path.display()
+            )
+        })?;
         ensure!(
             matches.next().is_none(),
             "snapshot contains duplicate fingerprints for {}",

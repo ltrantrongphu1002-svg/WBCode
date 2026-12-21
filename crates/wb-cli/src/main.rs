@@ -596,8 +596,7 @@ fn apply_agent_patch(
             )
         })
         .collect();
-    let receipts =
-        tools.apply_unified_patch_against_snapshot(&patch, approvals, fingerprints)?;
+    let receipts = tools.apply_unified_patch_against_snapshot(&patch, approvals, fingerprints)?;
     for receipt in &receipts {
         eprintln!(
             "Đã cập nhật {} (+{}, -{}); checkpoint: {}",
