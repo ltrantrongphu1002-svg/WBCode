@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
+use wb_safety::{is_sensitive_name, redact_secrets};
 
 const MAX_FILES: usize = 80;
 const MAX_DISCOVERED_FILES: usize = 2_000;
@@ -90,8 +91,11 @@ impl Collector {
             if file_type.is_symlink() {
                 continue;
             }
+            let name = entry.file_name();
+            if is_sensitive_name(&name) {
+                continue;
+            }
             if file_type.is_dir() {
-                let name = entry.file_name();
                 let name = name.to_string_lossy();
                 if IGNORED_DIRS.contains(&name.as_ref()) {
                     continue;
@@ -164,6 +168,9 @@ pub(crate) fn collect_project_snapshot(
             Ok(source) => source,
             Err(_) => continue,
         };
+        // Treat repository contents as untrusted input and redact credentials
+        // before any source text is passed to the local model.
+        let source = redact_secrets(&source);
         let relative = path
             .strip_prefix(&canonical_root)
             .unwrap_or(&path)
@@ -312,6 +319,43 @@ mod tests {
         assert!(!snapshot.content.contains("ignored.rs"));
         assert!(!snapshot.content.contains("Cargo.lock"));
         assert_eq!(snapshot.files_included, 2);
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn snapshot_skips_secret_files_and_redacts_credentials() {
+        let root = temp_root();
+        fs::create_dir_all(root.join("src")).expect("src should be created");
+        fs::write(
+            root.join("credentials.json"),
+            r#"{"client_secret":"file-secret-value"}"#,
+        )
+        .expect("credential file should be written");
+        fs::write(root.join("secrets.yaml"), "api_key: yaml-secret-value")
+            .expect("secret yaml should be written");
+        fs::write(root.join(".npmrc"), "//registry.example/:_authToken=npm-secret-value")
+            .expect("npm config should be written");
+        fs::write(
+            root.join("src/main.rs"),
+            "// api_key=source-secret-value\nfn main() {}\n",
+        )
+        .expect("source should be written");
+
+        let snapshot =
+            collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
+        assert!(snapshot.content.contains("src/main.rs"));
+        assert!(snapshot.content.contains("fn main()"));
+        for secret in [
+            "credentials.json",
+            "secrets.yaml",
+            ".npmrc",
+            "file-secret-value",
+            "yaml-secret-value",
+            "npm-secret-value",
+            "source-secret-value",
+        ] {
+            assert!(!snapshot.content.contains(secret), "leaked {secret}");
+        }
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 

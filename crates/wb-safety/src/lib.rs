@@ -272,13 +272,26 @@ fn is_sensitive_component(component: &std::ffi::OsStr) -> bool {
         || (name.starts_with(".env.") && name != ".env.example")
         || name == ".ssh"
         || name == ".aws"
+        || name == ".docker"
+        || name == ".kube"
+        || name == ".npmrc"
+        || name == ".netrc"
+        || name == ".pypirc"
+        || name == ".git-credentials"
         || name == "credentials"
+        || name.starts_with("credentials.")
         || name == "secrets"
+        || name.starts_with("secrets.")
         || name == "id_rsa"
-        || name == "id_ed25519"
+        || name == "id_dsa"
+        || name == "id_ecdsa"
+        || name.starts_with("id_ed25519")
         || name.ends_with(".pem")
         || name.ends_with(".p12")
         || name.ends_with(".pfx")
+        || name.ends_with(".key")
+        || name.ends_with(".jks")
+        || name.ends_with(".keystore")
 }
 pub fn is_sensitive_name(name: &std::ffi::OsStr) -> bool {
     is_sensitive_component(name)
@@ -288,6 +301,14 @@ pub fn is_sensitive_name(name: &std::ffi::OsStr) -> bool {
 pub fn redact_secrets(input: &str) -> String {
     let mut output = input.to_owned();
     for key in [
+        "aws_secret_access_key",
+        "aws_session_token",
+        "database_url",
+        "db_password",
+        "github_token",
+        "jwt_secret",
+        "secret_key",
+        "signing_key",
         "api_key",
         "apikey",
         "access_token",
@@ -423,6 +444,20 @@ mod tests {
         .unwrap();
         assert!(policy.resolve_project_path(".env.example", false).is_ok());
         assert!(policy.resolve_project_path(".git/config", false).is_err());
+        for sensitive in [
+            "credentials.json",
+            "secrets.yaml",
+            ".npmrc",
+            ".netrc",
+            "id_ecdsa",
+            "signing.key",
+            "identity.jks",
+        ] {
+            assert!(
+                policy.resolve_project_path(sensitive, false).is_err(),
+                "{sensitive} should be protected"
+            );
+        }
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -497,6 +532,16 @@ mod tests {
         ));
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn redacts_common_cloud_and_database_credentials() {
+        let input = "AWS_SECRET_ACCESS_KEY=aws-secret DATABASE_URL=postgres://user:pass@db/app github_token=github-secret";
+        let output = redact_secrets(input);
+        for secret in ["aws-secret", "postgres://user:pass@db/app", "github-secret"] {
+            assert!(!output.contains(secret));
+        }
+        assert_eq!(output.matches("[REDACTED]").count(), 3);
+    }
+
     #[test]
     fn redacts_plain_and_json_secrets_without_corrupting_utf8() {
         let input = "Xin chào api_key=very-secret-value, {\"api_key\": \"json-secret\"} ghp_12345678901234567890 Bearer abcdefghijklmnopqrstuvwxyz";

@@ -87,7 +87,7 @@ cargo run --release -p wb-cli -- code \
   --memory-budget-mib 0
 ~~~
 
-The five roles are Architect/Planner, Codebase Analyst, Implementer, Adversarial Reviewer, and Test/Verification Lead. All roles execute sequentially through one mutable reference to the same loaded model. Each role receives a bounded handoff from previous roles and the same deterministic, read-only source snapshot. The source scan skips build/dependency directories, follows no symlinks, and caps context to a portion of the model's configured context window. The workflow prints per-role token and memory metrics. In this initial implementation, agents analyze and propose changes; they do not write or modify project files automatically.
+The five roles are Architect/Planner, Codebase Analyst, Implementer, Adversarial Reviewer, and Test/Verification Lead. All roles execute sequentially through one mutable reference to the same loaded model. Each role receives a bounded handoff from previous roles and the same deterministic, read-only source snapshot. The source scan skips build/dependency directories, sensitive credential paths and symlinks; common credential assignments are redacted before snapshot text reaches the model. It caps context to a portion of the model's configured context window. The workflow prints per-role token and memory metrics. In this initial implementation, agents analyze and propose changes; they do not write or modify project files automatically.
 
 The --agents option accepts 1 through 5. The --agent-max-tokens option caps output separately for each role to prevent the team from consuming the whole context window in every pass. The model weights are loaded once; per-completion inference contexts are temporary runtime state associated with that same model.
 
