@@ -14,7 +14,7 @@ The model, source files, command output, repository metadata, and retrieved docu
 
 1. **Policy outside the model.** `wb-safety` is a deterministic Rust library. The model cannot change its rules through a prompt or tool result.
 2. **Project-relative paths only.** Paths are resolved against one canonical project root. Absolute paths, parent traversal, symlinks, protected metadata directories, and likely secret files are rejected.
-3. **Read-only by default.** Listing and reading bounded UTF-8 files are permitted. Common credential patterns are redacted before contents or process output are returned to the caller.
+3. **Read-only by default.** Listing, bounded UTF-8 reads, and bounded recursive text search are permitted. Search skips generated/dependency directories, binary and oversized files, symlinks, and protected paths. Common credential patterns are redacted before contents, matches, or process output are returned to the caller.
 4. **Explicit approval for mutation and execution.** File replacement, Git mutations, and commands that may execute project code require a grant tied to the exact action and target. The host must obtain human confirmation before issuing that grant.
 5. **Deny high-risk actions.** Shell interpreters, common network utilities, Git network operations, destructive filesystem commands, `git clean`, and `git reset --hard` are denied by this first policy layer.
 6. **Direct process invocation only.** `wb-tools` passes the executable and argument vector to the operating system; it never constructs or invokes a shell command string. It clears the inherited environment and restores a small execution allowlist.
@@ -28,7 +28,7 @@ The model, source files, command output, repository metadata, and retrieved docu
 - `wb tools status --project .`
 - `wb tools exec --project . -- cargo test --workspace`
 
-The CLI asks for the exact word `YES` before executing commands classified as requiring approval. Read-only Git status/diff/log/show commands can run without this approval. Denied commands fail closed.
+The CLI asks for the exact word `YES` before executing commands classified as requiring approval. Only narrowly parameterized Git status and branch-list queries can run without approval. Git diff/log/show require approval because repository-local configuration can activate external helpers; Git fsmonitor is explicitly disabled for managed Git invocations. Denied commands fail closed.
 
 ## Alternatives considered
 
@@ -47,6 +47,6 @@ The CLI asks for the exact word `YES` before executing commands classified as re
 
 ## Verification
 
-Unit tests cover path traversal, protected filenames, missing-leaf handling, action-bound approvals, command denial/approval classification, credential redaction, bounded reads, and checkpointed writes. Workspace CI remains responsible for formatting, Clippy, full tests, CLI smoke tests, the single-model architecture check, and RustSec audit.
+Unit tests cover path traversal, protected filenames, missing-leaf handling, action-bound approvals, command denial/approval classification, credential redaction, bounded reads and recursive search, and checkpointed writes. Workspace CI remains responsible for formatting, Clippy, full tests, CLI smoke tests, the single-model architecture check, and RustSec audit.
 
 No OS sandbox, network firewall, process-tree controller, or automatic agent-driven patch application is claimed by this ADR.

@@ -183,6 +183,16 @@ enum ToolAction {
         project: PathBuf,
         path: PathBuf,
     },
+    /// Search project text files recursively; generated and secret paths are skipped.
+    Search {
+        query: String,
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
     /// Show Git status without invoking a shell.
     Status {
         #[arg(long, default_value = ".")]
@@ -480,6 +490,27 @@ fn run_tools(action: ToolAction) -> Result<()> {
         ToolAction::Read { project, path } => {
             let tools = ToolContext::new(&project)?;
             print!("{}", tools.read_file(&path, 2 * 1024 * 1024)?);
+            Ok(())
+        }
+        ToolAction::Search {
+            query,
+            project,
+            path,
+            limit,
+        } => {
+            let tools = ToolContext::new(&project)?;
+            let results = tools.search_files(&query, &path, limit)?;
+            for item in &results {
+                println!(
+                    "{}:{}: {}",
+                    item.path.display(),
+                    item.line_number,
+                    item.preview
+                );
+            }
+            if results.is_empty() {
+                println!("Không tìm thấy kết quả phù hợp.");
+            }
             Ok(())
         }
         ToolAction::Status { project } => {
@@ -848,6 +879,29 @@ mod tests {
             exec.command,
             Commands::Tools {
                 action: ToolAction::Exec { .. }
+            }
+        ));
+    }
+
+    #[test]
+    fn parses_tools_search_command() {
+        let cli = Cli::try_parse_from([
+            "wb",
+            "tools",
+            "search",
+            "TODO",
+            "--project",
+            ".",
+            "--path",
+            "src",
+            "--limit",
+            "10",
+        ])
+        .expect("tools search command should parse");
+        assert!(matches!(
+            cli.command,
+            Commands::Tools {
+                action: ToolAction::Search { limit: 10, .. }
             }
         ));
     }

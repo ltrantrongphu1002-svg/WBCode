@@ -32,7 +32,7 @@ The current foundation includes a Cargo workspace, validated configuration, stru
 - A cooperative memory preflight using model dimensions, an estimated F16 KV cache, available RAM and process RSS sampling.
 - GitHub Actions checks formatting, Clippy, tests, CLI smoke tests, RustSec advisories, and the single-model architecture rule.
 - An independent policy crate blocks path traversal, symlink traversal, protected secret paths, shell interpreters, network tools, destructive filesystem commands, Git push/pull/fetch/clone, and destructive Git reset/clean.
-- A tool crate exposes bounded directory listing and UTF-8 file reading, redacts common credentials in returned content, and supports approved atomic file replacement with a backup under .wb/checkpoints.
+- A tool crate exposes bounded directory listing, recursive text search and UTF-8 file reading; it redacts common credentials in returned content and supports approved file replacement with a backup under .wb/checkpoints.
 - Direct process execution is never routed through a shell. Build/test/unknown commands require a matching approval grant, with execution timeout and bounded stdout/stderr.
 
 The remaining workspace crates are documented scaffolds. They are not additional inference engines: `wb-agent` will implement one agent loop over the shared model; `wb-orchestrator` will sequence that loop and its tools. Memory, search, index, MCP, browser, safety, TUI, and GUI components must call through or supply data to that same application flow.
@@ -56,6 +56,7 @@ cargo run -p wb-cli -- config init
 cargo run -p wb-cli -- config show
 cargo run -p wb-cli -- tools list --project . .
 cargo run -p wb-cli -- tools read --project . README.md
+cargo run -p wb-cli -- tools search "TODO" --project . --path crates
 cargo run -p wb-cli -- tools status
 cargo run -p wb-cli -- run --help
 cargo run -p wb-cli -- code --help
@@ -112,6 +113,7 @@ The CLI can inspect a project without invoking a model:
 ```sh
 wb tools list --project . src
 wb tools read --project . crates/wb-core/src/config.rs
+wb tools search "TODO" --project . --path crates --limit 100
 wb tools status --project .
 ```
 
@@ -121,7 +123,7 @@ Direct process execution uses an executable and argument vector, never a shell c
 wb tools exec --project . -- cargo test --workspace
 ```
 
-Read-only Git status/diff/log/show commands are allowed by policy. Build/test and unknown programs show the exact invocation and require typing `YES`. Shell interpreters, common network utilities, Git network operations, destructive filesystem commands, `git clean`, and `git reset --hard` are denied. File writes through the library require an approval grant that is bound to the exact action and project-relative target; replacing an existing file creates a backup under `.wb/checkpoints`.
+Only a narrow Git status query (and local branch-name listing) is allowed without approval. Git diff/log/show and other operations require typing `YES` because repository-local Git configuration can activate external helpers. Build/test and unknown programs also require approval. Shell interpreters, common network utilities, Git network operations, destructive filesystem commands, `git clean`, and `git reset --hard` are denied. File writes through the library require an approval grant that is bound to the exact action and project-relative target; replacing an existing file creates a backup under `.wb/checkpoints`.
 
 This is a policy-gated process runner, **not an OS sandbox**. An approved build or test can execute repository scripts with the current user's filesystem permissions. Process timeouts kill the direct child; they are not a kernel-enforced process-tree or resource boundary. Use operating-system sandboxing for untrusted repositories.
 

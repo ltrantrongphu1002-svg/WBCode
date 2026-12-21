@@ -27,6 +27,13 @@ pub struct WriteReceipt {
     pub backup: Option<PathBuf>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchMatch {
+    pub path: PathBuf,
+    pub line_number: usize,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandResult {
     pub success: bool,
     pub exit_code: Option<i32>,
@@ -126,6 +133,135 @@ impl ToolContext {
         let text = String::from_utf8(bytes)
             .with_context(|| format!("{} is not UTF-8 text", path.display()))?;
         Ok(redact_secrets(&text))
+    }
+
+    /// Search UTF-8 text files recursively with depth, file-count, and size bounds.
+    /// Results are project-relative and credential-redacted before returning.
+    pub fn search_files(
+        &self,
+        query: &str,
+        relative: impl AsRef<Path>,
+        max_results: usize,
+    ) -> Result<Vec<SearchMatch>> {
+        ensure!(!query.trim().is_empty(), "search query cannot be empty");
+        ensure!(query.len() <= 1024, "search query exceeds 1024 bytes");
+        ensure!(
+            max_results > 0 && max_results <= 500,
+            "max_results must be between 1 and 500"
+        );
+        let directory = self.policy.resolve_project_path(relative, false)?;
+        ensure!(directory.is_dir(), "search root is not a directory");
+
+        const MAX_SEARCH_FILES: usize = 10_000;
+        const MAX_SEARCH_DEPTH: usize = 24;
+        const MAX_SEARCH_FILE_BYTES: u64 = 2 * 1024 * 1024;
+        const MAX_DIRECTORY_ENTRIES: usize = 20_000;
+        const IGNORED_DIRS: &[&str] = &[
+            "target",
+            "node_modules",
+            "dist",
+            "build",
+            ".next",
+            ".nuxt",
+            "coverage",
+            "vendor",
+            ".venv",
+            "venv",
+        ];
+
+        let root = self.project_root().to_path_buf();
+        let needle = query.to_lowercase();
+        let mut pending = vec![(directory, 0usize)];
+        let mut scanned_files = 0usize;
+        let mut results = Vec::new();
+
+        while let Some((current, depth)) = pending.pop() {
+            if depth > MAX_SEARCH_DEPTH || results.len() >= max_results {
+                continue;
+            }
+            let mut entries = fs::read_dir(&current)
+                .with_context(|| format!("cannot search {}", current.display()))?
+                .collect::<std::io::Result<Vec<_>>>()?;
+            ensure!(
+                entries.len() <= MAX_DIRECTORY_ENTRIES,
+                "directory exceeds recursive search entry limit"
+            );
+            entries.sort_by_key(|entry| entry.file_name());
+
+            for entry in entries {
+                let file_type = entry.file_type()?;
+                if file_type.is_symlink() {
+                    continue;
+                }
+                let name = entry.file_name();
+                if wb_safety::is_sensitive_name(&name) {
+                    continue;
+                }
+                let path = entry.path();
+                if file_type.is_dir() {
+                    let directory_name = name.to_string_lossy().to_ascii_lowercase();
+                    if !IGNORED_DIRS.contains(&directory_name.as_str())
+                        && depth < MAX_SEARCH_DEPTH
+                    {
+                        pending.push((path, depth + 1));
+                    }
+                    continue;
+                }
+                if !file_type.is_file() {
+                    continue;
+                }
+                scanned_files += 1;
+                if scanned_files > MAX_SEARCH_FILES {
+                    break;
+                }
+                let relative_path = path
+                    .strip_prefix(&root)
+                    .context("search result escaped project root")?;
+                let safe_path = match self.policy.resolve_project_path(relative_path, false) {
+                    Ok(path) => path,
+                    Err(_) => continue,
+                };
+                let metadata = fs::metadata(&safe_path)?;
+                if metadata.len() > MAX_SEARCH_FILE_BYTES {
+                    continue;
+                }
+                let mut bytes = Vec::with_capacity(metadata.len() as usize);
+                File::open(&safe_path)?
+                    .take(MAX_SEARCH_FILE_BYTES + 1)
+                    .read_to_end(&mut bytes)?;
+                if bytes.len() as u64 > MAX_SEARCH_FILE_BYTES {
+                    continue;
+                }
+                let Ok(contents) = String::from_utf8(bytes) else {
+                    continue;
+                };
+                for (index, line) in contents.lines().enumerate() {
+                    if line.to_lowercase().contains(&needle) {
+                        let preview: String = redact_secrets(line).chars().take(240).collect();
+                        results.push(SearchMatch {
+                            path: relative_path.to_path_buf(),
+                            line_number: index + 1,
+                            preview,
+                        });
+                        if results.len() >= max_results {
+                            break;
+                        }
+                    }
+                }
+                if results.len() >= max_results {
+                    break;
+                }
+            }
+            if scanned_files > MAX_SEARCH_FILES || results.len() >= max_results {
+                break;
+            }
+        }
+        results.sort_by(|a, b| {
+            a.path
+                .cmp(&b.path)
+                .then_with(|| a.line_number.cmp(&b.line_number))
+        });
+        Ok(results)
     }
 
     /// Replace a project file only with a matching one-use approval grant.
@@ -295,6 +431,9 @@ impl ToolContext {
             .stderr(Stdio::piped())
             .env_clear()
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "core.fsmonitor")
+            .env("GIT_CONFIG_VALUE_0", "false")
             .env("GIT_PAGER", "cat")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_OPTIONAL_LOCKS", "0");
@@ -424,6 +563,33 @@ mod tests {
         assert!(tools.read_file("source.rs", 4).is_err());
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn search_is_recursive_case_insensitive_bounded_and_redacted() {
+        let root = root();
+        fs::create_dir_all(root.join("src/nested")).unwrap();
+        fs::create_dir_all(root.join("target")).unwrap();
+        fs::write(
+            root.join("src/nested/lib.rs"),
+            "fn main() {}\\nAPI_KEY=search-secret-value\\n",
+        )
+        .unwrap();
+        fs::write(root.join("target/generated.rs"), "fn main() {}\\n").unwrap();
+        fs::write(root.join(".env"), "fn main() {}\\n").unwrap();
+        let tools = ToolContext::new(&root).unwrap();
+
+        let results = tools.search_files("MAIN", ".", 20).unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].path, PathBuf::from("src/nested/lib.rs"));
+        assert_eq!(results[0].line_number, 1);
+
+        let secret = tools.search_files("API_KEY", ".", 20).unwrap();
+        assert_eq!(secret.len(), 1);
+        assert!(!secret[0].preview.contains("search-secret-value"));
+        assert!(tools.search_files("", ".", 20).is_err());
+        assert!(tools.search_files("main", ".", 0).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn writes_need_approval_and_keep_a_backup() {
         let root = root();

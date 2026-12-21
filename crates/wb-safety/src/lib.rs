@@ -195,19 +195,16 @@ impl PolicyEngine {
                     "destructive Git clean/reset commands are blocked".into(),
                 );
             }
-            if matches!(sub.as_str(), "status" | "diff" | "log" | "show") {
-                if args.iter().any(|arg| {
+            // Only a narrow status query is allowed without approval. Diff/log/show
+            // can execute repository-configured helpers such as external diff or textconv.
+            if sub == "status"
+                && args.iter().skip(1).all(|arg| {
                     matches!(
                         arg.as_str(),
-                        "-c" | "--config-env" | "--exec-path" | "--git-dir" | "--work-tree"
-                    ) || arg == ".."
-                        || arg.starts_with("../")
-                        || arg.starts_with("..\\")
-                }) {
-                    return PolicyDecision::Deny(
-                        "Git config overrides and parent traversal are blocked".into(),
-                    );
-                }
+                        "--short" | "--porcelain" | "--branch" | "--untracked-files=no"
+                    )
+                })
+            {
                 return PolicyDecision::Allow;
             }
             if sub == "branch"
@@ -485,8 +482,21 @@ mod tests {
             PolicyDecision::RequiresApproval
         ));
         assert!(matches!(
-            policy.evaluate_command("git", &["status".into()]),
+            policy.evaluate_command("git", &["status".into(), "--short".into()]),
             PolicyDecision::Allow
+        ));
+        for subcommand in ["diff", "log", "show"] {
+            assert!(matches!(
+                policy.evaluate_command("git", &[subcommand.into()]),
+                PolicyDecision::RequiresApproval
+            ));
+        }
+        assert!(matches!(
+            policy.evaluate_command(
+                "git",
+                &["status".into(), "--ext-diff".into()]
+            ),
+            PolicyDecision::RequiresApproval
         ));
         fs::remove_dir_all(root).unwrap();
     }
