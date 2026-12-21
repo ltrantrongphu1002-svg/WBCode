@@ -469,7 +469,10 @@ fn run_tools(action: ToolAction) -> Result<()> {
         ToolAction::List { project, path } => {
             let tools = ToolContext::new(&project)?;
             for entry in tools.list_directory(&path, 512)? {
-                let size = entry.size_bytes.map(|value| value.to_string()).unwrap_or_else(|| "-".into());
+                let size = entry
+                    .size_bytes
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "-".into());
                 println!("{:>4} {:>10} {}", entry.kind, size, entry.name);
             }
             Ok(())
@@ -483,12 +486,22 @@ fn run_tools(action: ToolAction) -> Result<()> {
             let tools = ToolContext::new(&project)?;
             let result = tools.git_status()?;
             print!("{}", result.stdout);
-            if !result.stderr.is_empty() { eprint!("{}", result.stderr); }
-            if !result.success { anyhow::bail!("git status failed with exit code {:?}", result.exit_code); }
+            if !result.stderr.is_empty() {
+                eprint!("{}", result.stderr);
+            }
+            if !result.success {
+                anyhow::bail!("git status failed with exit code {:?}", result.exit_code);
+            }
             Ok(())
         }
-        ToolAction::Exec { project, timeout_seconds, command } => {
-            let (program, args) = command.split_first().context("a program name is required after wb tools exec --")?;
+        ToolAction::Exec {
+            project,
+            timeout_seconds,
+            command,
+        } => {
+            let (program, args) = command
+                .split_first()
+                .context("a program name is required after wb tools exec --")?;
             let tools = ToolContext::new(&project)?;
             let decision = tools.command_decision(program, args);
             let grant = match decision {
@@ -514,10 +527,18 @@ fn run_tools(action: ToolAction) -> Result<()> {
                 grant,
             )?;
             print!("{}", result.stdout);
-            if !result.stderr.is_empty() { eprint!("{}", result.stderr); }
-            if result.stdout_truncated || result.stderr_truncated { eprintln!("\n[Đầu ra đã bị giới hạn kích thước]"); }
-            if result.timed_out { anyhow::bail!("lệnh đã vượt quá thời gian cho phép"); }
-            if !result.success { anyhow::bail!("lệnh thất bại với exit code {:?}", result.exit_code); }
+            if !result.stderr.is_empty() {
+                eprint!("{}", result.stderr);
+            }
+            if result.stdout_truncated || result.stderr_truncated {
+                eprintln!("\n[Đầu ra đã bị giới hạn kích thước]");
+            }
+            if result.timed_out {
+                anyhow::bail!("lệnh đã vượt quá thời gian cho phép");
+            }
+            if !result.success {
+                anyhow::bail!("lệnh thất bại với exit code {:?}", result.exit_code);
+            }
             Ok(())
         }
     }
@@ -815,10 +836,20 @@ mod tests {
     fn parses_tools_read_and_exec_commands() {
         let read = Cli::try_parse_from(["wb", "tools", "read", "--project", ".", "src/main.rs"])
             .expect("tools read command should parse");
-        assert!(matches!(read.command, Commands::Tools { action: ToolAction::Read { .. } }));
+        assert!(matches!(
+            read.command,
+            Commands::Tools {
+                action: ToolAction::Read { .. }
+            }
+        ));
         let exec = Cli::try_parse_from(["wb", "tools", "exec", "--", "cargo", "test"])
             .expect("tools exec command should parse");
-        assert!(matches!(exec.command, Commands::Tools { action: ToolAction::Exec { .. } }));
+        assert!(matches!(
+            exec.command,
+            Commands::Tools {
+                action: ToolAction::Exec { .. }
+            }
+        ));
     }
 
     #[test]
