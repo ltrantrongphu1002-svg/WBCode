@@ -20,6 +20,7 @@ use wb_tools::ToolContext;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 const MIB: u64 = 1024 * 1024;
+const STREAM_FLUSH_BYTES: usize = 4 * 1024;
 const MIN_BALANCED_MEMORY: u64 = 3 * GIB;
 const MIN_POWER_AVAILABLE_MEMORY: u64 = 4 * GIB;
 
@@ -52,7 +53,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Run a local GGUF model on CPU and stream its answer.
+    /// Run a local GGUF model and stream its answer.
     Run {
         /// Path to a GGUF model file.
         #[arg(long, value_name = "FILE")]
@@ -77,6 +78,18 @@ enum Commands {
         /// CPU threads. Zero selects available parallelism.
         #[arg(long, default_value_t = 0)]
         threads: u32,
+
+        /// Prompt-processing batch size. Zero selects the tuned default (2048).
+        #[arg(long, default_value_t = 0)]
+        batch_size: u32,
+
+        /// Number of transformer layers to offload to GPU (0 = CPU only).
+        #[arg(long, default_value_t = 0)]
+        gpu_layers: u32,
+
+        /// Let llama.cpp automatically fit GPU layers and, when possible, context to VRAM.
+        #[arg(long)]
+        gpu_layers_auto: bool,
 
         /// Sampling temperature. Set to zero for greedy decoding.
         #[arg(long, default_value_t = 0.7)]
@@ -132,8 +145,20 @@ enum Commands {
         #[arg(long, default_value_t = 0)]
         threads: u32,
 
+        /// Prompt-processing batch size. Zero selects the tuned default (2048).
+        #[arg(long, default_value_t = 0)]
+        batch_size: u32,
+
+        /// Number of transformer layers to offload to GPU (0 = CPU only).
+        #[arg(long, default_value_t = 0)]
+        gpu_layers: u32,
+
+        /// Let llama.cpp automatically fit GPU layers and, when possible, context to VRAM.
+        #[arg(long)]
+        gpu_layers_auto: bool,
+
         /// Sampling temperature. Set to zero for greedy decoding.
-        #[arg(long, default_value_t = 0.2)]
+        #[arg(long, default_value_t = 1.0)]
         temperature: f32,
 
         /// Top-k sampling limit.
@@ -141,7 +166,7 @@ enum Commands {
         top_k: i32,
 
         /// Nucleus sampling probability.
-        #[arg(long, default_value_t = 0.9)]
+        #[arg(long, default_value_t = 0.95)]
         top_p: f32,
 
         /// Sampling seed.
@@ -280,6 +305,9 @@ fn run() -> Result<()> {
             max_tokens,
             memory_budget_mib,
             threads,
+            batch_size,
+            gpu_layers,
+            gpu_layers_auto,
             temperature,
             top_k,
             top_p,
@@ -293,6 +321,9 @@ fn run() -> Result<()> {
                 memory_budget_bytes: memory_budget_mib
                     .checked_mul(MIB)
                     .context("memory budget in MiB is too large")?,
+                batch_size,
+                gpu_layers,
+                gpu_layers_auto,
             },
             GenerationOptions {
                 max_tokens,
@@ -312,6 +343,9 @@ fn run() -> Result<()> {
             context_tokens,
             memory_budget_mib,
             threads,
+            batch_size,
+            gpu_layers,
+            gpu_layers_auto,
             temperature,
             top_k,
             top_p,
@@ -330,6 +364,9 @@ fn run() -> Result<()> {
                 memory_budget_bytes: memory_budget_mib
                     .checked_mul(MIB)
                     .context("memory budget in MiB is too large")?,
+                batch_size,
+                gpu_layers,
+                gpu_layers_auto,
             },
             GenerationOptions {
                 max_tokens: agent_max_tokens,
@@ -370,7 +407,7 @@ fn run_code_task(
         );
     }
     eprintln!(
-        "Đang nạp đúng một model GGUF trên CPU: {}",
+        "Đang nạp đúng một model GGUF trên local backend: {}",
         model_path.display()
     );
     let mut model = LocalModel::load(&model_path, runtime_options)?;
@@ -380,6 +417,7 @@ fn run_code_task(
         "Single model: {} tham số | {} layers | context {} tokens",
         info.parameters, info.layers, info.context_tokens
     );
+    eprintln!("GPU offload: {} layers | prompt batch: {}", info.gpu_layers, info.batch_size);
     eprintln!(
         "Coding team: tối đa {} agent logic, dùng chung một model; mỗi agent tối đa {} tokens.",
         workflow_options.agent_count, workflow_options.max_tokens_per_agent
@@ -388,6 +426,7 @@ fn run_code_task(
 
     let stdout = std::io::stdout();
     let mut output = stdout.lock();
+    let mut pending_output_bytes = 0usize;
     let mut active_role: Option<AgentRole> = None;
 
     let workflow_task = if apply_changes {
@@ -413,11 +452,16 @@ fn run_code_task(
                 active_role = Some(role);
             }
             output.write_all(chunk.as_bytes())?;
-            output.flush()?;
+            pending_output_bytes = pending_output_bytes.saturating_add(chunk.len());
+            if pending_output_bytes >= STREAM_FLUSH_BYTES {
+                output.flush()?;
+                pending_output_bytes = 0;
+            }
             Ok(())
         },
     )?;
     writeln!(output)?;
+    output.flush()?;
     drop(output);
 
     eprintln!(
@@ -432,9 +476,10 @@ fn run_code_task(
     );
     for agent in &result.agent_results {
         eprintln!(
-            "{}: {} tokens | {:.2} tokens/s | {:.2}s | peak RSS {:.2} GiB",
+            "{}: {} tokens | prefill {:.2} tok/s | decode {:.2} tok/s | total {:.2}s | peak RSS {:.2} GiB",
             agent.role.name(),
             agent.stats.generated_tokens,
+            agent.stats.prompt_tokens_per_second,
             agent.stats.tokens_per_second,
             agent.stats.elapsed.as_secs_f64(),
             agent.stats.peak_process_rss_bytes as f64 / GIB as f64
@@ -504,15 +549,6 @@ fn ensure_patch_targets_in_snapshot(
         );
     }
     Ok(())
-}
-
-fn final_non_empty_line(output: &str) -> &str {
-    output
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .map(str::trim)
-        .unwrap_or("")
 }
 
 fn final_non_empty_line(output: &str) -> &str {
@@ -659,7 +695,7 @@ fn run_inference(
     runtime_options: RuntimeOptions,
     generation_options: GenerationOptions,
 ) -> Result<()> {
-    eprintln!("Đang nạp mô hình GGUF trên CPU: {}", model_path.display());
+    eprintln!("Đang nạp mô hình GGUF trên local backend: {}", model_path.display());
     let mut model = LocalModel::load(&model_path, runtime_options)?;
     let info = model.info();
 
@@ -667,6 +703,7 @@ fn run_inference(
         "Mô hình: {} tham số | {} layers | {} KV heads",
         info.parameters, info.layers, info.kv_heads
     );
+    eprintln!("GPU offload: {} layers | prompt batch: {}", info.gpu_layers, info.batch_size);
     eprintln!(
         "Context: {} tokens (model training limit: {}) | KV cache dự kiến: {:.2} GiB",
         info.context_tokens,
@@ -688,18 +725,25 @@ fn run_inference(
 
     let stdout = std::io::stdout();
     let mut output = stdout.lock();
+    let mut pending_output_bytes = 0usize;
     let stats = model.generate(&prompt, generation_options, |chunk| {
         output.write_all(chunk.as_bytes())?;
-        output.flush()?;
+        pending_output_bytes = pending_output_bytes.saturating_add(chunk.len());
+        if pending_output_bytes >= STREAM_FLUSH_BYTES {
+            output.flush()?;
+            pending_output_bytes = 0;
+        }
         Ok(())
     })?;
     writeln!(output)?;
+    output.flush()?;
 
     eprintln!(
         "
 
-{} tokens | {:.2} tokens/s | {:.2}s | peak RSS {:.2} GiB",
+{} generated tokens | prefill {:.2} tok/s | decode {:.2} tok/s | total {:.2}s | peak RSS {:.2} GiB",
         stats.generated_tokens,
+        stats.prompt_tokens_per_second,
         stats.tokens_per_second,
         stats.elapsed.as_secs_f64(),
         stats.peak_process_rss_bytes as f64 / GIB as f64
@@ -1080,6 +1124,9 @@ mod tests {
                 context_tokens: 0,
                 max_tokens: 0,
                 memory_budget_mib: 0,
+                batch_size: 0,
+                gpu_layers: 0,
+                gpu_layers_auto: false,
                 ..
             }
         ));
@@ -1134,6 +1181,51 @@ mod tests {
             Commands::Code {
                 agents: 5,
                 agent_max_tokens: 2048,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn parses_manual_and_automatic_gpu_offload_and_batch_size() {
+        let manual = Cli::try_parse_from([
+            "wb",
+            "run",
+            "--model",
+            "model.gguf",
+            "--prompt",
+            "hello",
+            "--gpu-layers",
+            "24",
+            "--batch-size",
+            "2048",
+        ])
+        .expect("manual GPU offload flags should parse");
+        assert!(matches!(
+            manual.command,
+            Commands::Run {
+                gpu_layers: 24,
+                gpu_layers_auto: false,
+                batch_size: 2048,
+                ..
+            }
+        ));
+
+        let automatic = Cli::try_parse_from([
+            "wb",
+            "code",
+            "--model",
+            "model.gguf",
+            "--task",
+            "Fix a bug",
+            "--gpu-layers-auto",
+        ])
+        .expect("automatic GPU fitting flag should parse");
+        assert!(matches!(
+            automatic.command,
+            Commands::Code {
+                gpu_layers: 0,
+                gpu_layers_auto: true,
                 ..
             }
         ));
