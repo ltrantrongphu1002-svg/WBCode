@@ -60,7 +60,12 @@ impl RuntimeOptions {
             self.gpu_layers <= i32::MAX as u32,
             "GPU layer count exceeds llama.cpp's supported range"
         );
-        #[cfg(not(any(feature = "cuda", feature = "vulkan", feature = "webgpu", feature = "metal")))]
+        #[cfg(not(any(
+            feature = "cuda",
+            feature = "vulkan",
+            feature = "webgpu",
+            feature = "metal"
+        )))]
         ensure!(
             self.gpu_layers == 0 && !self.gpu_layers_auto,
             "GPU offload was requested, but this WB Code build has no GPU backend. Rebuild with wb-llm/cuda, wb-llm/vulkan, wb-llm/webgpu, or wb-llm/metal."
@@ -220,7 +225,8 @@ impl LocalModel {
         ensure!(file_metadata.is_file(), "model path is not a regular file");
         ensure!(file_metadata.len() > 0, "model file is empty");
 
-        let backend = LlamaBackend::init().context("failed to initialize llama.cpp local inference backend")?;
+        let backend = LlamaBackend::init()
+            .context("failed to initialize llama.cpp local inference backend")?;
         let baseline_rss = current_process_rss_bytes()?;
         let available_ram = available_system_memory_bytes()?;
         if options.memory_budget_bytes == 0 {
@@ -285,7 +291,9 @@ impl LocalModel {
         let (selected_gpu_layers, model) = if let Some(fitted) = fit_result.as_ref() {
             let selected = fitted.model_params.n_gpu_layers();
             let model = LlamaModel::load_from_file(&backend, path, &fitted.model_params)
-                .with_context(|| format!("failed to load GPU-fitted GGUF model {}", path.display()))?;
+                .with_context(|| {
+                    format!("failed to load GPU-fitted GGUF model {}", path.display())
+                })?;
             (selected, model)
         } else {
             let model = LlamaModel::load_from_file(&backend, path, &cpu_model_params)
@@ -306,7 +314,9 @@ impl LocalModel {
             (selected_gpu_layers as u32).min(model.n_layer().max(0) as u32)
         };
         if gpu_requested && effective_gpu_layers == 0 {
-            warn!("no transformer layers were selected for GPU offload; inference will continue on CPU");
+            warn!(
+                "no transformer layers were selected for GPU offload; inference will continue on CPU"
+            );
         }
         info!(
             model = %path.display(),
@@ -768,7 +778,12 @@ mod tests {
         assert!(invalid.validate().is_err());
     }
 
-    #[cfg(not(any(feature = "cuda", feature = "vulkan", feature = "webgpu", feature = "metal")))]
+    #[cfg(not(any(
+        feature = "cuda",
+        feature = "vulkan",
+        feature = "webgpu",
+        feature = "metal"
+    )))]
     #[test]
     fn runtime_options_reject_gpu_without_a_gpu_build() {
         let invalid = RuntimeOptions {
