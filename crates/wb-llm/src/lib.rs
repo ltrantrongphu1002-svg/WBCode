@@ -238,8 +238,7 @@ impl LocalModel {
                     let supports_thinking = templates.supports_enable_thinking();
                     info!(
                         template_source = source.as_deref().unwrap_or("unknown"),
-                        supports_thinking,
-                        "loaded the model-provided Jinja chat template"
+                        supports_thinking, "loaded the model-provided Jinja chat template"
                     );
                     (Some(templates), source, supports_thinking)
                 }
@@ -604,7 +603,6 @@ mod tests {
         let prompt = fallback_chat_prompt("System policy", "User source");
         assert_eq!(prompt, "System policy\n\nUser source");
     }
-
 
     #[test]
     fn runtime_options_default_to_auto_context_and_auto_memory() {
