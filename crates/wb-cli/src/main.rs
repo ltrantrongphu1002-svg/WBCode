@@ -417,7 +417,10 @@ fn run_code_task(
         "Single model: {} tham số | {} layers | context {} tokens",
         info.parameters, info.layers, info.context_tokens
     );
-    eprintln!("GPU offload: {} layers | prompt batch: {}", info.gpu_layers, info.batch_size);
+    eprintln!(
+        "GPU offload: {} layers | prompt batch: {}",
+        info.gpu_layers, info.batch_size
+    );
     eprintln!(
         "Coding team: tối đa {} agent logic, dùng chung một model; mỗi agent tối đa {} tokens.",
         workflow_options.agent_count, workflow_options.max_tokens_per_agent
@@ -695,7 +698,10 @@ fn run_inference(
     runtime_options: RuntimeOptions,
     generation_options: GenerationOptions,
 ) -> Result<()> {
-    eprintln!("Đang nạp mô hình GGUF trên local backend: {}", model_path.display());
+    eprintln!(
+        "Đang nạp mô hình GGUF trên local backend: {}",
+        model_path.display()
+    );
     let mut model = LocalModel::load(&model_path, runtime_options)?;
     let info = model.info();
 
