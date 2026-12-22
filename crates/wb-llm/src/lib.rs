@@ -9,6 +9,7 @@ use std::pin::pin;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
+use llama_cpp_4::chat::{ChatApplyParams, ChatTemplates};
 use llama_cpp_4::prelude::*;
 use memory::{
     MIN_RUNTIME_RESERVE_BYTES, MemoryEstimate, ModelShape, available_system_memory_bytes,
@@ -106,6 +107,9 @@ impl GenerationOptions {
 pub struct LocalModel {
     model: LlamaModel,
     _backend: LlamaBackend,
+    chat_templates: Option<ChatTemplates>,
+    chat_template_source: Option<String>,
+    chat_template_supports_thinking: bool,
     model_path: PathBuf,
     options: RuntimeOptions,
     threads: u32,
@@ -139,6 +143,10 @@ pub struct ModelInfo {
     pub memory_budget_bytes: u64,
     /// Process RSS immediately after loading the model, before context allocation.
     pub process_rss_bytes: u64,
+    /// Source of the GGUF's cached Jinja/chat template, when available.
+    pub chat_template_source: Option<String>,
+    /// Whether the template supports the thinking control flag.
+    pub chat_template_supports_thinking: bool,
 }
 
 /// Completion statistics returned after the output stream finishes.
@@ -154,6 +162,10 @@ pub struct GenerationStats {
     pub tokens_per_second: f64,
     /// Highest RSS sample observed during completion.
     pub peak_process_rss_bytes: u64,
+}
+
+fn fallback_chat_prompt(system_message: &str, user_message: &str) -> String {
+    format!("{system_message}\n\n{user_message}")
 }
 
 impl LocalModel {
@@ -218,6 +230,27 @@ impl LocalModel {
 
         let model = LlamaModel::load_from_file(&backend, path, &model_params)
             .with_context(|| format!("failed to load GGUF model {}", path.display()))?;
+
+        let (chat_templates, chat_template_source, chat_template_supports_thinking) =
+            match ChatTemplates::from_model(&model, None) {
+                Ok(templates) => {
+                    let source = templates.source(None).ok();
+                    let supports_thinking = templates.supports_enable_thinking();
+                    info!(
+                        template_source = source.as_deref().unwrap_or("unknown"),
+                        supports_thinking,
+                        "loaded the model-provided Jinja chat template"
+                    );
+                    (Some(templates), source, supports_thinking)
+                }
+                Err(error) => {
+                    warn!(
+                        %error,
+                        "model has no usable chat template; agent workflow will use safe plaintext fallback"
+                    );
+                    (None, None, false)
+                }
+            };
 
         let trained_context_tokens = model.n_ctx_train();
         ensure!(
@@ -290,6 +323,9 @@ impl LocalModel {
         Ok(Self {
             model,
             _backend: backend,
+            chat_templates,
+            chat_template_source,
+            chat_template_supports_thinking,
             model_path: path.to_path_buf(),
             options,
             threads,
@@ -316,14 +352,84 @@ impl LocalModel {
             runtime_reserve_bytes: self.memory_estimate.runtime_reserve_bytes,
             memory_budget_bytes: self.options.memory_budget_bytes,
             process_rss_bytes: self.memory_estimate.observed_process_rss_bytes,
+            chat_template_source: self.chat_template_source.clone(),
+            chat_template_supports_thinking: self.chat_template_supports_thinking,
         }
     }
 
-    /// Tokenize and generate a completion, forwarding decoded UTF-8 chunks to
-    /// on_chunk as soon as they are available.
+    /// Generate from a raw prompt. Prefer `generate_chat` for instruction
+    /// workflows so the GGUF's own chat template is applied when available.
     pub fn generate<F>(
         &mut self,
         prompt: &str,
+        generation: GenerationOptions,
+        on_chunk: F,
+    ) -> Result<GenerationStats>
+    where
+        F: FnMut(&str) -> Result<()>,
+    {
+        generation.validate()?;
+        ensure!(!prompt.trim().is_empty(), "prompt must not be empty");
+        let tokens = self
+            .model
+            .str_to_token(prompt, AddBos::Always)
+            .context("failed to tokenize prompt")?;
+        self.generate_tokens(tokens, generation, on_chunk)
+    }
+
+    /// Generate from separate system and user messages. The cached GGUF Jinja
+    /// template emits role markers, and its prompt-part tokenizer keeps
+    /// user-provided source text out of special-token parsing.
+    pub fn generate_chat<F>(
+        &mut self,
+        system_message: &str,
+        user_message: &str,
+        generation: GenerationOptions,
+        on_chunk: F,
+    ) -> Result<GenerationStats>
+    where
+        F: FnMut(&str) -> Result<()>,
+    {
+        ensure!(
+            !system_message.trim().is_empty() && !user_message.trim().is_empty(),
+            "system and user messages must both be non-empty"
+        );
+
+        let tokens = if let Some(templates) = &self.chat_templates {
+            let messages = serde_json::json!([
+                {"role": "system", "content": system_message},
+                {"role": "user", "content": user_message}
+            ]);
+            let params = ChatApplyParams::new(messages.to_string())
+                .with_enable_thinking(self.chat_template_supports_thinking);
+            match templates.apply(&params) {
+                Ok(applied) => applied
+                    .tokenize_prompt(&self.model, AddBos::Always)
+                    .context("failed to tokenize model-rendered chat prompt")?,
+                Err(error) => {
+                    warn!(
+                        %error,
+                        "model chat template rejected system/user messages; using plaintext fallback"
+                    );
+                    let fallback = fallback_chat_prompt(system_message, user_message);
+                    self.model
+                        .str_to_token_with_special(&fallback, AddBos::Always, Special::Plaintext)
+                        .context("failed to tokenize safe plaintext chat fallback")?
+                }
+            }
+        } else {
+            let fallback = fallback_chat_prompt(system_message, user_message);
+            self.model
+                .str_to_token_with_special(&fallback, AddBos::Always, Special::Plaintext)
+                .context("failed to tokenize safe plaintext chat fallback")?
+        };
+
+        self.generate_tokens(tokens, generation, on_chunk)
+    }
+
+    fn generate_tokens<F>(
+        &mut self,
+        tokens: Vec<LlamaToken>,
         generation: GenerationOptions,
         mut on_chunk: F,
     ) -> Result<GenerationStats>
@@ -331,12 +437,6 @@ impl LocalModel {
         F: FnMut(&str) -> Result<()>,
     {
         generation.validate()?;
-        ensure!(!prompt.trim().is_empty(), "prompt must not be empty");
-
-        let tokens = self
-            .model
-            .str_to_token(prompt, AddBos::Always)
-            .context("failed to tokenize prompt")?;
         ensure!(!tokens.is_empty(), "prompt produced no tokens");
         ensure!(
             tokens.len() < self.options.context_tokens as usize,
@@ -498,6 +598,13 @@ fn bytes_to_gib(bytes: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_fallback_keeps_system_and_user_messages_separate() {
+        let prompt = fallback_chat_prompt("System policy", "User source");
+        assert_eq!(prompt, "System policy\n\nUser source");
+    }
+
 
     #[test]
     fn runtime_options_default_to_auto_context_and_auto_memory() {

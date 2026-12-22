@@ -9,7 +9,7 @@ use wb_safety::{is_sensitive_name, read_regular_file_bounded, redact_secrets, sh
 const MAX_FILES: usize = 80;
 const MAX_DISCOVERED_FILES: usize = 2_000;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
-const MAX_FILE_CHARS: usize = 12_000;
+const MAX_FILE_CHARS: usize = 64_000;
 const MAX_DEPTH: usize = 10;
 const MAX_DIRECTORY_ENTRIES: usize = 20_000;
 
