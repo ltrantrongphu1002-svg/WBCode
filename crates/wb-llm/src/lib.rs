@@ -1,15 +1,15 @@
-//! CPU-only GGUF inference runtime with cooperative memory budgeting.
+//! Local GGUF inference runtime with cooperative host/device memory budgeting.
 
 #![forbid(unsafe_code)]
 
 mod memory;
 
 use std::path::{Path, PathBuf};
-use std::pin::pin;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use llama_cpp_4::chat::{ChatApplyParams, ChatTemplates};
+use llama_cpp_4::fit::{FitParams, fit_params};
 use llama_cpp_4::prelude::*;
 use memory::{
     MIN_RUNTIME_RESERVE_BYTES, MemoryEstimate, ModelShape, available_system_memory_bytes,
@@ -20,15 +20,22 @@ use tracing::{info, warn};
 
 const MIB: u64 = 1024 * 1024;
 
-/// Options for loading one CPU-only GGUF model.
+/// Options for loading one local GGUF model.
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeOptions {
-    /// Context window in tokens.
+    /// Context window in tokens. Zero lets the runtime use model metadata or auto-fit.
     pub context_tokens: u32,
     /// CPU threads. Zero selects the process available parallelism.
     pub threads: u32,
     /// Cooperative process memory budget in bytes.
     pub memory_budget_bytes: u64,
+    /// Prompt-processing batch size. Zero selects the tuned default (2048).
+    pub batch_size: u32,
+    /// Explicit number of model layers to offload to a supported GPU backend.
+    /// Zero keeps inference on the CPU unless automatic fitting is enabled.
+    pub gpu_layers: u32,
+    /// Let llama.cpp fit GPU layers and, when context is automatic, the context window.
+    pub gpu_layers_auto: bool,
 }
 
 impl RuntimeOptions {
@@ -40,6 +47,23 @@ impl RuntimeOptions {
         ensure!(
             self.memory_budget_bytes == 0 || self.memory_budget_bytes >= 512 * MIB,
             "memory budget must be auto (0) or at least 512 MiB"
+        );
+        ensure!(
+            self.batch_size == 0 || (32..=8192).contains(&self.batch_size),
+            "batch size must be auto (0) or between 32 and 8192"
+        );
+        ensure!(
+            !(self.gpu_layers_auto && self.gpu_layers > 0),
+            "choose either --gpu-layers or --gpu-layers-auto, not both"
+        );
+        ensure!(
+            self.gpu_layers <= i32::MAX as u32,
+            "GPU layer count exceeds llama.cpp's supported range"
+        );
+        #[cfg(not(any(feature = "cuda", feature = "vulkan", feature = "webgpu", feature = "metal")))]
+        ensure!(
+            self.gpu_layers == 0 && !self.gpu_layers_auto,
+            "GPU offload was requested, but this WB Code build has no GPU backend. Rebuild with wb-llm/cuda, wb-llm/vulkan, wb-llm/webgpu, or wb-llm/metal."
         );
 
         let available_threads = std::thread::available_parallelism()
@@ -99,7 +123,7 @@ impl GenerationOptions {
     }
 }
 
-/// Loaded model and CPU backend.
+/// Loaded model and local inference backend.
 ///
 /// An inference context is created inside each `generate` call. This keeps its
 /// borrow of the model/backend local instead of storing a self-referential
@@ -110,6 +134,7 @@ pub struct LocalModel {
     chat_templates: Option<ChatTemplates>,
     chat_template_source: Option<String>,
     chat_template_supports_thinking: bool,
+    gpu_layers: u32,
     model_path: PathBuf,
     options: RuntimeOptions,
     threads: u32,
@@ -143,6 +168,12 @@ pub struct ModelInfo {
     pub memory_budget_bytes: u64,
     /// Process RSS immediately after loading the model, before context allocation.
     pub process_rss_bytes: u64,
+    /// Effective number of transformer layers offloaded to a GPU backend.
+    pub gpu_layers: u32,
+    /// Effective prompt-processing batch size.
+    pub batch_size: u32,
+    /// Estimated host-resident model weight bytes after offload.
+    pub host_weight_estimate_bytes: u64,
     /// Source of the GGUF's cached Jinja/chat template, when available.
     pub chat_template_source: Option<String>,
     /// Whether the template supports the thinking control flag.
@@ -156,9 +187,15 @@ pub struct GenerationStats {
     pub prompt_tokens: usize,
     /// Number of generated tokens.
     pub generated_tokens: u32,
-    /// Wall-clock time spent in prefill and generation.
+    /// End-to-end generation-call latency, including template/tokenization/context setup.
     pub elapsed: Duration,
-    /// Generated tokens per second, excluding prompt tokens.
+    /// Time spent evaluating prompt tokens.
+    pub prefill_elapsed: Duration,
+    /// Time spent sampling and decoding generated tokens.
+    pub generation_elapsed: Duration,
+    /// Prompt evaluation throughput (prompt tokens per second).
+    pub prompt_tokens_per_second: f64,
+    /// Generated-token throughput (generated tokens per second).
     pub tokens_per_second: f64,
     /// Highest RSS sample observed during completion.
     pub peak_process_rss_bytes: u64,
@@ -183,7 +220,7 @@ impl LocalModel {
         ensure!(file_metadata.is_file(), "model path is not a regular file");
         ensure!(file_metadata.len() > 0, "model file is empty");
 
-        let backend = LlamaBackend::init().context("failed to initialize llama.cpp CPU backend")?;
+        let backend = LlamaBackend::init().context("failed to initialize llama.cpp local inference backend")?;
         let baseline_rss = current_process_rss_bytes()?;
         let available_ram = available_system_memory_bytes()?;
         if options.memory_budget_bytes == 0 {
@@ -201,8 +238,14 @@ impl LocalModel {
             );
         }
 
+        let gpu_requested = options.gpu_layers > 0 || options.gpu_layers_auto;
+        let preflight_weight_bytes = if gpu_requested {
+            file_metadata.len().min(512 * MIB)
+        } else {
+            file_metadata.len()
+        };
         let minimum_preflight = baseline_rss
-            .saturating_add(file_metadata.len())
+            .saturating_add(preflight_weight_bytes)
             .saturating_add(MIN_RUNTIME_RESERVE_BYTES);
         ensure!(
             minimum_preflight <= options.memory_budget_bytes,
@@ -211,25 +254,68 @@ impl LocalModel {
             bytes_to_gib(options.memory_budget_bytes)
         );
         ensure!(
-            file_metadata
-                .len()
-                .saturating_add(MIN_RUNTIME_RESERVE_BYTES)
-                <= available_ram,
-            "not enough currently available system/container RAM to begin loading this model"
+            preflight_weight_bytes.saturating_add(MIN_RUNTIME_RESERVE_BYTES) <= available_ram,
+            "not enough currently available system/container RAM for model loading preflight"
         );
 
-        // Zero GPU layers explicitly keeps this initial runtime CPU-only.
-        let model_params = pin!(LlamaModelParams::default().with_n_gpu_layers(0));
+        // Keep the fitting result alive until the model has been loaded: its
+        // C parameters retain pointers into the result's tensor-split buffers.
+        let fit_result = if gpu_requested {
+            let mut fit_options = FitParams::default()
+                .with_n_ctx_min(2_048)
+                .with_context_params(
+                    LlamaContextParams::default()
+                        .with_n_ctx(NonZeroU32::new(options.context_tokens)),
+                );
+            if !options.gpu_layers_auto {
+                // Preserve the exact manual layer request; fit_params probes
+                // whether it fits instead of silently reducing the count.
+                fit_options = fit_options.with_model_params(
+                    LlamaModelParams::default().with_n_gpu_layers(options.gpu_layers),
+                );
+            }
+            Some(
+                fit_params(&backend, path, fit_options)
+                    .context("llama.cpp could not fit the requested model layers/context to available device memory")?,
+            )
+        } else {
+            None
+        };
+        let cpu_model_params = LlamaModelParams::default().with_n_gpu_layers(0);
+        let (selected_gpu_layers, model) = if let Some(fitted) = fit_result.as_ref() {
+            let selected = fitted.model_params.n_gpu_layers();
+            let model = LlamaModel::load_from_file(&backend, path, &fitted.model_params)
+                .with_context(|| format!("failed to load GPU-fitted GGUF model {}", path.display()))?;
+            (selected, model)
+        } else {
+            let model = LlamaModel::load_from_file(&backend, path, &cpu_model_params)
+                .with_context(|| format!("failed to load CPU GGUF model {}", path.display()))?;
+            (0, model)
+        };
+        if let Some(fitted_context) = fit_result
+            .as_ref()
+            .and_then(|fit| fit.context_params.n_ctx().map(NonZeroU32::get))
+            && options.context_tokens == 0
+        {
+            options.context_tokens = fitted_context;
+        }
+
+        let effective_gpu_layers = if selected_gpu_layers < 0 {
+            model.n_layer().max(0) as u32
+        } else {
+            (selected_gpu_layers as u32).min(model.n_layer().max(0) as u32)
+        };
+        if gpu_requested && effective_gpu_layers == 0 {
+            warn!("no transformer layers were selected for GPU offload; inference will continue on CPU");
+        }
         info!(
             model = %path.display(),
             context_tokens = options.context_tokens,
             threads,
+            gpu_layers = effective_gpu_layers,
             memory_budget_mib = options.memory_budget_bytes / MIB,
-            "loading GGUF model on CPU"
+            "loading one GGUF model through the configured local backend"
         );
-
-        let model = LlamaModel::load_from_file(&backend, path, &model_params)
-            .with_context(|| format!("failed to load GGUF model {}", path.display()))?;
 
         let (chat_templates, chat_template_source, chat_template_supports_thinking) =
             match ChatTemplates::from_model(&model, None) {
@@ -283,12 +369,17 @@ impl LocalModel {
             kv_heads,
         };
         let weight_bytes = model.model_size().max(file_metadata.len());
-        let mut memory_estimate =
-            estimate_memory(baseline_rss, weight_bytes, shape, options.context_tokens)?;
+        let mut memory_estimate = estimate_memory(
+            baseline_rss,
+            weight_bytes,
+            shape,
+            options.context_tokens,
+            effective_gpu_layers,
+        )?;
 
         let rss_after_load = current_process_rss_bytes()?;
         let projected_after_load = rss_after_load
-            .saturating_add(memory_estimate.kv_cache_bytes)
+            .saturating_add(memory_estimate.host_kv_cache_bytes)
             .saturating_add(memory_estimate.runtime_reserve_bytes);
         let projected_load = memory_estimate
             .projected_process_bytes
@@ -299,7 +390,7 @@ impl LocalModel {
         );
         let available_after_model_load = available_system_memory_bytes()?;
         let kv_and_runtime_bytes = memory_estimate
-            .kv_cache_bytes
+            .host_kv_cache_bytes
             .saturating_add(memory_estimate.runtime_reserve_bytes);
         ensure!(
             kv_and_runtime_bytes <= available_after_model_load,
@@ -312,7 +403,10 @@ impl LocalModel {
 
         info!(
             model_bytes = weight_bytes,
+            host_weight_estimate_bytes = memory_estimate.host_weight_bytes,
+            gpu_layers = effective_gpu_layers,
             kv_cache_estimate_bytes = memory_estimate.kv_cache_bytes,
+            host_kv_cache_estimate_bytes = memory_estimate.host_kv_cache_bytes,
             runtime_reserve_bytes = memory_estimate.runtime_reserve_bytes,
             projected_bytes = projected_load,
             observed_rss_bytes = rss_after_load,
@@ -325,6 +419,7 @@ impl LocalModel {
             chat_templates,
             chat_template_source,
             chat_template_supports_thinking,
+            gpu_layers: effective_gpu_layers,
             model_path: path.to_path_buf(),
             options,
             threads,
@@ -351,6 +446,13 @@ impl LocalModel {
             runtime_reserve_bytes: self.memory_estimate.runtime_reserve_bytes,
             memory_budget_bytes: self.options.memory_budget_bytes,
             process_rss_bytes: self.memory_estimate.observed_process_rss_bytes,
+            gpu_layers: self.gpu_layers,
+            batch_size: if self.options.batch_size == 0 {
+                self.options.context_tokens.min(2_048)
+            } else {
+                self.options.context_tokens.min(self.options.batch_size)
+            },
+            host_weight_estimate_bytes: self.memory_estimate.host_weight_bytes,
             chat_template_source: self.chat_template_source.clone(),
             chat_template_supports_thinking: self.chat_template_supports_thinking,
         }
@@ -367,13 +469,14 @@ impl LocalModel {
     where
         F: FnMut(&str) -> Result<()>,
     {
+        let request_started = Instant::now();
         generation.validate()?;
         ensure!(!prompt.trim().is_empty(), "prompt must not be empty");
         let tokens = self
             .model
             .str_to_token(prompt, AddBos::Always)
             .context("failed to tokenize prompt")?;
-        self.generate_tokens(tokens, generation, on_chunk)
+        self.generate_tokens(tokens, generation, on_chunk, request_started)
     }
 
     /// Generate from separate system and user messages. The cached GGUF Jinja
@@ -389,6 +492,7 @@ impl LocalModel {
     where
         F: FnMut(&str) -> Result<()>,
     {
+        let request_started = Instant::now();
         ensure!(
             !system_message.trim().is_empty() && !user_message.trim().is_empty(),
             "system and user messages must both be non-empty"
@@ -423,7 +527,7 @@ impl LocalModel {
                 .context("failed to tokenize safe plaintext chat fallback")?
         };
 
-        self.generate_tokens(tokens, generation, on_chunk)
+        self.generate_tokens(tokens, generation, on_chunk, request_started)
     }
 
     fn generate_tokens<F>(
@@ -431,6 +535,7 @@ impl LocalModel {
         tokens: Vec<LlamaToken>,
         generation: GenerationOptions,
         mut on_chunk: F,
+        request_started: Instant,
     ) -> Result<GenerationStats>
     where
         F: FnMut(&str) -> Result<()>,
@@ -455,9 +560,17 @@ impl LocalModel {
 
         // The native context borrows the model/backend. Keep it local to this
         // call instead of placing a self-referential context in LocalModel.
+        let requested_batch = if self.options.batch_size == 0 {
+            2_048
+        } else {
+            self.options.batch_size
+        };
+        let n_batch = self.options.context_tokens.min(requested_batch).max(1);
+        let n_ubatch = n_batch.min(512);
         let context_params = LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(self.options.context_tokens))
-            .with_n_batch(self.options.context_tokens.min(512))
+            .with_n_batch(n_batch)
+            .with_n_ubatch(n_ubatch)
             .with_n_threads(self.threads as i32);
         let mut context = self
             .model
@@ -469,8 +582,8 @@ impl LocalModel {
             "process RSS exceeded the configured memory budget after allocating the inference context"
         );
 
-        let started = Instant::now();
-        let batch_capacity = self.options.context_tokens.min(512) as usize;
+        let prefill_started = Instant::now();
+        let batch_capacity = n_batch as usize;
         let mut batch = LlamaBatch::new(batch_capacity, 1);
         for (chunk_index, token_chunk) in tokens.chunks(batch_capacity).enumerate() {
             batch.clear();
@@ -492,6 +605,7 @@ impl LocalModel {
             "process RSS exceeded the configured cooperative memory budget during prompt prefill"
         );
         peak_rss = peak_rss.max(prefill_rss);
+        let prefill_elapsed = prefill_started.elapsed();
 
         let sampler = if generation.temperature == 0.0 {
             LlamaSampler::greedy()
@@ -506,6 +620,7 @@ impl LocalModel {
 
         let first_generation_position =
             i32::try_from(tokens.len()).context("prompt is too long")?;
+        let generation_started = Instant::now();
         let mut decoder = encoding_rs::UTF_8.new_decoder();
         let mut generated_tokens = 0_u32;
         for (step, position) in (0..effective_max_tokens).zip(first_generation_position..) {
@@ -573,9 +688,15 @@ impl LocalModel {
             on_chunk(&tail)?;
         }
 
-        let elapsed = started.elapsed();
-        let tokens_per_second = if elapsed.as_secs_f64() > 0.0 {
-            generated_tokens as f64 / elapsed.as_secs_f64()
+        let generation_elapsed = generation_started.elapsed();
+        let elapsed = request_started.elapsed();
+        let prompt_tokens_per_second = if prefill_elapsed.as_secs_f64() > 0.0 {
+            tokens.len() as f64 / prefill_elapsed.as_secs_f64()
+        } else {
+            0.0
+        };
+        let tokens_per_second = if generation_elapsed.as_secs_f64() > 0.0 {
+            generated_tokens as f64 / generation_elapsed.as_secs_f64()
         } else {
             0.0
         };
@@ -584,6 +705,9 @@ impl LocalModel {
             prompt_tokens: tokens.len(),
             generated_tokens,
             elapsed,
+            prefill_elapsed,
+            generation_elapsed,
+            prompt_tokens_per_second,
             tokens_per_second,
             peak_process_rss_bytes: peak_rss,
         })
@@ -609,12 +733,54 @@ mod tests {
         let defaults = RuntimeOptions::default();
         assert_eq!(defaults.context_tokens, 0);
         assert_eq!(defaults.memory_budget_bytes, 0);
+        assert_eq!(defaults.gpu_layers, 0);
+        assert!(!defaults.gpu_layers_auto);
+        assert_eq!(defaults.batch_size, 0);
         assert!(
             defaults
                 .validate()
                 .expect("default options should validate")
                 > 0
         );
+    }
+
+    #[test]
+    fn runtime_options_rejects_unsafe_batch_sizes() {
+        let invalid = RuntimeOptions {
+            batch_size: 16,
+            ..RuntimeOptions::default()
+        };
+        assert!(invalid.validate().is_err());
+        let maximum = RuntimeOptions {
+            batch_size: 8_192,
+            ..RuntimeOptions::default()
+        };
+        assert!(maximum.validate().is_ok());
+    }
+
+    #[test]
+    fn runtime_options_reject_conflicting_gpu_modes() {
+        let invalid = RuntimeOptions {
+            gpu_layers: 16,
+            gpu_layers_auto: true,
+            ..RuntimeOptions::default()
+        };
+        assert!(invalid.validate().is_err());
+    }
+
+    #[cfg(not(any(feature = "cuda", feature = "vulkan", feature = "webgpu", feature = "metal")))]
+    #[test]
+    fn runtime_options_reject_gpu_without_a_gpu_build() {
+        let invalid = RuntimeOptions {
+            gpu_layers: 1,
+            ..RuntimeOptions::default()
+        };
+        assert!(invalid.validate().is_err());
+        let auto = RuntimeOptions {
+            gpu_layers_auto: true,
+            ..RuntimeOptions::default()
+        };
+        assert!(auto.validate().is_err());
     }
 
     #[test]
