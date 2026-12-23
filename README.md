@@ -81,6 +81,20 @@ cargo run --release -p wb-cli -- code \
   --memory-budget-mib 0
 ~~~
 
+To ask the same model for a structured file-edit plan, preview it, and require an explicit approval before writing:
+
+~~~sh
+cargo run --release -p wb-cli -- code \
+  --model ./models/your-one-model.gguf \
+  --project . \
+  --task "Implement the smallest safe fix for the issue you found." \
+  --agents 5 \
+  --edit \
+  --edit-plan-max-tokens 2048
+~~~
+
+Without `--edit`, the workflow stays read-only. With `--edit`, the same loaded model produces a bounded JSON plan; WB Code validates every path and exact previous file content, displays a preview, and writes only after the user types `APPLY`. Plans are limited to 12 files and 512 KiB of combined old/new content. Each file is revalidated at write time. Multi-file application is sequential rather than transactional, so a later conflict can leave earlier approved files already applied.
+
 The five roles are Architect/Planner, Codebase Analyst, Implementer, Adversarial Reviewer, and Test/Verification Lead. All roles execute sequentially through one mutable reference to the same loaded model. Each role receives a bounded handoff from previous roles and the same deterministic, read-only source snapshot. The source scan skips build/dependency directories, follows no symlinks, and caps context to a portion of the model's configured context window. The workflow prints per-role token and memory metrics. In this initial implementation, agents analyze and propose changes; they do not write or modify project files automatically.
 
 The --agents option accepts 1 through 5. The --agent-max-tokens option caps output separately for each role to prevent the team from consuming the whole context window in every pass. The model weights are loaded once; per-completion inference contexts are temporary runtime state associated with that same model.
@@ -178,7 +192,7 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 - The memory guard is cooperative and does not enforce a hard RSS ceiling. Auto mode reserves 1 GiB for the OS, but actual native allocations can still spike between RSS samples.
 - No model is bundled or downloaded automatically; users supply one licensed GGUF file.
 - No official cross-platform native inference build has been validated on Windows/macOS yet.
-- The `wb code` workflow still does not apply model-generated edits automatically; the guarded file API must be connected to structured proposals and explicit approval.
+- Model-generated edits are opt-in through `wb code --edit`; the CLI displays a bounded preview and requires the exact `APPLY` confirmation. Multi-file application is sequential and is not an all-or-nothing transaction.
 - Shell/process execution, index/RAG, MCP, browser integration, GUI, and TUI remain future implementation phases.
 - Linux CI is not a substitute for Windows/macOS build tests.
 
