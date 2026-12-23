@@ -14,7 +14,7 @@ use project::{ProjectSnapshot, collect_project_snapshot as collect_snapshot};
 pub use wb_agent::AgentRole;
 use wb_agent::{AgentResult, AgentTeam, MAX_CODE_AGENTS};
 use wb_llm::{GenerationOptions, GenerationStats, LocalModel};
-pub use wb_tools::{EditOperation, EditPlan, EditPreview, PreparedEdit, Workspace};
+pub use wb_tools::{EditOperation, EditPlan, EditPreview, ExpectedFileState, PreparedEdit, Workspace};
 
 /// Workflow limits for the local single-model coding team.
 #[derive(Debug, Clone)]
