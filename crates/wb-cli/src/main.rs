@@ -14,7 +14,7 @@ use tracing_subscriber::EnvFilter;
 use wb_core::config::{AppConfig, LoadedConfig, ResourceProfile, load_config};
 use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
 use wb_orchestrator::{
-    propose_file_edits, AgentRole, CodeWorkflowOptions, EditOperation, PreparedEdit, Workspace,
+    propose_file_edits, AgentRole, CodeWorkflowOptions, ExpectedFileState, PreparedEdit, Workspace,
     run_code_workflow,
 };
 
@@ -386,10 +386,130 @@ fn run_code_task(
     }
 
     eprintln!(
-        "Hoàn tất {} lượt agent bằng một model duy nhất. Các agent chỉ đọc snapshot và đưa đề xuất; chưa tự sửa file.",
+        "Hoàn tất {} lượt agent bằng một model duy nhất.",
         result.agent_results.len()
     );
+
+    if generate_edits {
+        review_and_apply_edits(
+            &mut model,
+            &project,
+            &task,
+            &result.snapshot,
+            &result.agent_results,
+            edit_plan_max_tokens,
+        )?;
+    } else {
+        eprintln!("Chế độ read-only. Dùng --edit để tạo preview và yêu cầu xác nhận trước khi ghi.");
+    }
     Ok(())
+}
+
+fn review_and_apply_edits(
+    model: &mut LocalModel,
+    project: &PathBuf,
+    task: &str,
+    snapshot: &wb_orchestrator::ProjectContext,
+    agent_results: &[wb_agent::AgentResult],
+    max_tokens: u32,
+) -> Result<()> {
+    eprintln!("Đang tạo kế hoạch sửa file JSON bằng cùng model...");
+    let proposal = propose_file_edits(model, task, snapshot, agent_results, max_tokens)?;
+    eprintln!(
+        "Edit planner: {} tokens | {:.2} tokens/s | {:.2}s",
+        proposal.stats.generated_tokens,
+        proposal.stats.tokens_per_second,
+        proposal.stats.elapsed.as_secs_f64()
+    );
+
+    if proposal.plan.edits.is_empty() {
+        println!("Không có thay đổi file nào được đề xuất.");
+        return Ok(());
+    }
+
+    let workspace = Workspace::open(project)?;
+    let prepared = workspace
+        .preview_plan(&proposal.plan)
+        .context("kế hoạch không hợp lệ; không file nào được ghi")?;
+
+    println!("\nKẾ HOẠCH: {}", proposal.plan.summary);
+    println!("Số file: {}", prepared.len());
+    for edit in &prepared {
+        print_prepared_diff(edit);
+    }
+
+    println!(
+        "\nChưa có file nào bị thay đổi. Nhập chính xác APPLY để áp dụng {} chỉnh sửa; mọi đầu vào khác sẽ hủy.",
+        prepared.len()
+    );
+    if !confirm_apply()? {
+        println!("Đã hủy. Workspace không bị thay đổi.");
+        return Ok(());
+    }
+
+    let mut applied = 0usize;
+    for edit in &prepared {
+        match workspace.apply_prepared_edit(edit) {
+            Ok(result) => {
+                if result.written {
+                    applied += 1;
+                }
+            }
+            Err(error) => {
+                anyhow::bail!(
+                    "áp dụng bị dừng sau {applied} thay đổi; file {} có thể đã thay đổi kể từ preview: {error:#}. Hãy kiểm tra workspace trước khi chạy lại",
+                    edit.edit.path.display()
+                );
+            }
+        }
+    }
+    println!("Đã áp dụng {applied} thay đổi file.");
+    Ok(())
+}
+
+fn print_prepared_diff(prepared: &PreparedEdit) {
+    let path = prepared.edit.path.display();
+    let (old, operation) = match &prepared.edit.expected {
+        ExpectedFileState::Exact(expected) => (expected.as_str(), "REPLACE"),
+        ExpectedFileState::Missing => ("", "CREATE"),
+    };
+    println!(
+        "\n--- {operation} {path} ({} -> {} bytes) ---",
+        prepared.preview.before_bytes,
+        prepared.preview.after_bytes
+    );
+    println!("--- a/{path}");
+    println!("+++ b/{path}");
+
+    let mut shown_lines = 0usize;
+    let mut shown_chars = 0usize;
+    let mut truncated = false;
+    for (prefix, content) in [('-', old), ('+', prepared.edit.replacement.as_str())] {
+        for line in content.lines() {
+            if shown_lines >= 120 || shown_chars >= 20_000 {
+                truncated = true;
+                break;
+            }
+            let visible = line.chars().take(500).collect::<String>();
+            println!("{prefix}{visible}");
+            shown_lines += 1;
+            shown_chars += visible.len();
+            if visible.chars().count() < line.chars().count() {
+                truncated = true;
+            }
+        }
+    }
+    if truncated {
+        println!("[diff preview truncated; full validated content will be applied]");
+    }
+}
+
+fn confirm_apply() -> Result<bool> {
+    eprint!("Xác nhận (APPLY): ");
+    io::stderr().flush()?;
+    let mut answer = String::new();
+    let read = io::stdin().read_line(&mut answer)?;
+    Ok(read > 0 && answer.trim() == "APPLY")
 }
 
 fn run_inference(
