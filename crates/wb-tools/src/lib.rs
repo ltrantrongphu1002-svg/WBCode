@@ -103,8 +103,6 @@ pub struct AppliedEdit {
     pub written: bool,
 }
 
-
-
 /// Maximum number of files accepted in one model-proposed edit plan.
 pub const MAX_PLAN_EDITS: usize = 12;
 /// Maximum aggregate UTF-8 content carried by one edit plan.
