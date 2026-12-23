@@ -14,7 +14,7 @@ use tracing_subscriber::EnvFilter;
 use wb_core::config::{AppConfig, LoadedConfig, ResourceProfile, load_config};
 use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
 use wb_orchestrator::{
-    propose_file_edits, AgentRole, CodeWorkflowOptions, ExpectedFileState, PreparedEdit, Workspace,
+    AgentRole, CodeWorkflowOptions, ExpectedFileState, PreparedEdit, Workspace, propose_file_edits,
     run_code_workflow,
 };
 
@@ -400,7 +400,9 @@ fn run_code_task(
             edit_plan_max_tokens,
         )?;
     } else {
-        eprintln!("Chế độ read-only. Dùng --edit để tạo preview và yêu cầu xác nhận trước khi ghi.");
+        eprintln!(
+            "Chế độ read-only. Dùng --edit để tạo preview và yêu cầu xác nhận trước khi ghi."
+        );
     }
     Ok(())
 }
@@ -475,8 +477,7 @@ fn print_prepared_diff(prepared: &PreparedEdit) {
     };
     println!(
         "\n--- {operation} {path} ({} -> {} bytes) ---",
-        prepared.preview.before_bytes,
-        prepared.preview.after_bytes
+        prepared.preview.before_bytes, prepared.preview.after_bytes
     );
     println!("--- a/{path}");
     println!("+++ b/{path}");
@@ -884,5 +885,4 @@ mod tests {
             }
         ));
     }
-
 }
