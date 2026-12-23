@@ -860,4 +860,29 @@ mod tests {
         assert_eq!(min_non_zero(0, 4 * GIB), 4 * GIB);
         assert_eq!(min_non_zero(8 * GIB, 4 * GIB), 4 * GIB);
     }
+
+    #[test]
+    fn parses_opt_in_edit_preview_and_approval_options() {
+        let cli = Cli::try_parse_from([
+            "wb",
+            "code",
+            "--model",
+            "model.gguf",
+            "--task",
+            "Add a unit test.",
+            "--edit",
+            "--edit-plan-max-tokens",
+            "3072",
+        ])
+        .expect("edit preview command should parse");
+        assert!(matches!(
+            cli.command,
+            Commands::Code {
+                edit: true,
+                edit_plan_max_tokens: 3072,
+                ..
+            }
+        ));
+    }
+
 }
