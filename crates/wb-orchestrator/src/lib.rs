@@ -112,8 +112,6 @@ where
     })
 }
 
-
-
 /// Structured file-edit proposal and the generation metrics for its planning pass.
 #[derive(Debug, Clone)]
 pub struct EditProposalResult {
