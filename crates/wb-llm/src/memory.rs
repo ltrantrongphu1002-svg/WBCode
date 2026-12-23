@@ -12,6 +12,8 @@ pub const MIN_RUNTIME_RESERVE_BYTES: u64 = 384 * MIB;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ModelShape {
     pub layers: i32,
+    /// Layers that keep a conventional full-attention K/V cache.
+    pub kv_cache_layers: i32,
     pub embedding_dimensions: i32,
     pub attention_heads: i32,
     pub kv_heads: i32,
@@ -21,7 +23,12 @@ pub(crate) struct ModelShape {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MemoryEstimate {
     pub weight_bytes: u64,
+    /// Estimated model weights that remain resident on the host after GPU offload.
+    pub host_weight_bytes: u64,
+    /// Estimated full-attention K/V cache across conventional attention layers.
     pub kv_cache_bytes: u64,
+    /// Estimated K/V cache that remains on the host after layer offload.
+    pub host_kv_cache_bytes: u64,
     pub runtime_reserve_bytes: u64,
     pub projected_process_bytes: u64,
     pub observed_process_rss_bytes: u64,
@@ -38,11 +45,14 @@ pub(crate) fn estimate_memory(
     weight_bytes: u64,
     shape: ModelShape,
     context_tokens: u32,
+    gpu_layers: u32,
 ) -> Result<MemoryEstimate> {
     ensure!(weight_bytes > 0, "model size is zero");
     ensure!(context_tokens > 0, "context size must be greater than zero");
     ensure!(
         shape.layers > 0
+            && shape.kv_cache_layers > 0
+            && shape.kv_cache_layers <= shape.layers
             && shape.embedding_dimensions > 0
             && shape.attention_heads > 0
             && shape.kv_heads > 0,
@@ -61,23 +71,47 @@ pub(crate) fn estimate_memory(
     let kv_width = (shape.kv_heads as u64)
         .checked_mul(head_dimension)
         .context("KV head width overflow")?;
-    let kv_cache_bytes = (shape.layers as u64)
+    let kv_cache_bytes = (shape.kv_cache_layers as u64)
         .checked_mul(kv_width)
         .and_then(|value| value.checked_mul(context_tokens as u64))
         .and_then(|value| value.checked_mul(2))
         .and_then(|value| value.checked_mul(2))
         .context("KV-cache estimate overflow")?;
 
-    let runtime_reserve_bytes = MIN_RUNTIME_RESERVE_BYTES.max(kv_cache_bytes / 5);
+    let total_layers = shape.layers as u64;
+    let host_layers = total_layers.saturating_sub(u64::from(gpu_layers).min(total_layers));
+    let host_kv_cache_bytes = kv_cache_bytes
+        .checked_mul(host_layers)
+        .context("host KV-cache estimate overflow")?
+        / total_layers;
+
+    // Layer weights are not perfectly uniform (especially for MoE). Retain a
+    // 15% host floor for embeddings/output heads/metadata, plus the estimated
+    // share of transformer layers that were not offloaded.
+    let host_weight_floor = if host_layers == total_layers {
+        weight_bytes
+    } else {
+        weight_bytes / 100 * 15
+    };
+    let proportional_host_weights = weight_bytes
+        .checked_mul(host_layers)
+        .context("host weight estimate overflow")?
+        / total_layers;
+    let host_weight_bytes = proportional_host_weights
+        .saturating_add(host_weight_floor)
+        .min(weight_bytes);
+    let runtime_reserve_bytes = MIN_RUNTIME_RESERVE_BYTES.max(host_kv_cache_bytes / 5);
     let projected_process_bytes = baseline_rss_bytes
-        .checked_add(weight_bytes)
-        .and_then(|value| value.checked_add(kv_cache_bytes))
+        .checked_add(host_weight_bytes)
+        .and_then(|value| value.checked_add(host_kv_cache_bytes))
         .and_then(|value| value.checked_add(runtime_reserve_bytes))
         .context("projected process memory overflow")?;
 
     Ok(MemoryEstimate {
         weight_bytes,
+        host_weight_bytes,
         kv_cache_bytes,
+        host_kv_cache_bytes,
         runtime_reserve_bytes,
         projected_process_bytes,
         observed_process_rss_bytes: 0,
@@ -138,6 +172,7 @@ mod tests {
     fn shape() -> ModelShape {
         ModelShape {
             layers: 32,
+            kv_cache_layers: 32,
             embedding_dimensions: 4096,
             attention_heads: 32,
             kv_heads: 8,
@@ -146,11 +181,13 @@ mod tests {
 
     #[test]
     fn computes_gqa_f16_kv_cache_size() {
-        let estimate = estimate_memory(64 * MIB, 2 * 1024 * MIB, shape(), 2048)
+        let estimate = estimate_memory(64 * MIB, 2 * 1024 * MIB, shape(), 2048, 0)
             .expect("valid model dimensions should estimate");
         // 32 layers * 8 KV heads * 128 dims * 2048 tokens * 2(K/V) * 2 bytes.
         assert_eq!(estimate.kv_cache_bytes, 256 * MIB);
         assert_eq!(estimate.runtime_reserve_bytes, MIN_RUNTIME_RESERVE_BYTES);
+        assert_eq!(estimate.host_weight_bytes, 2 * 1024 * MIB);
+        assert_eq!(estimate.host_kv_cache_bytes, 256 * MIB);
         assert_eq!(
             estimate.projected_process_bytes,
             64 * MIB + 2 * 1024 * MIB + 256 * MIB + MIN_RUNTIME_RESERVE_BYTES
@@ -158,10 +195,31 @@ mod tests {
     }
 
     #[test]
+    fn gpu_offload_reduces_estimated_host_weights_and_kv_cache() {
+        let cpu = estimate_memory(64 * MIB, 2 * 1024 * MIB, shape(), 2048, 0)
+            .expect("CPU estimate should succeed");
+        let gpu = estimate_memory(64 * MIB, 2 * 1024 * MIB, shape(), 2048, 24)
+            .expect("partial GPU estimate should succeed");
+        assert!(gpu.host_weight_bytes < cpu.host_weight_bytes);
+        assert_eq!(gpu.host_kv_cache_bytes, 64 * MIB);
+        assert!(gpu.projected_process_bytes < cpu.projected_process_bytes);
+    }
+
+    #[test]
+    fn hybrid_models_estimate_only_full_attention_layers() {
+        let mut hybrid = shape();
+        hybrid.layers = 64;
+        hybrid.kv_cache_layers = 16;
+        let estimate = estimate_memory(0, 1024 * MIB, hybrid, 2048, 0)
+            .expect("hybrid KV estimate should succeed");
+        assert_eq!(estimate.kv_cache_bytes, 128 * MIB);
+    }
+
+    #[test]
     fn rejects_invalid_model_dimensions() {
         let mut invalid = shape();
         invalid.attention_heads = 0;
-        assert!(estimate_memory(0, 1024 * MIB, invalid, 2048).is_err());
+        assert!(estimate_memory(0, 1024 * MIB, invalid, 2048, 0).is_err());
 
         invalid = shape();
         invalid.embedding_dimensions = 4095;
@@ -170,7 +228,7 @@ mod tests {
 
     #[test]
     fn runtime_reserve_scales_with_long_context() {
-        let estimate = estimate_memory(0, 1024 * MIB, shape(), 32_768)
+        let estimate = estimate_memory(0, 1024 * MIB, shape(), 32_768, 0)
             .expect("valid long context should estimate");
         assert_eq!(estimate.runtime_reserve_bytes, estimate.kv_cache_bytes / 5);
     }
