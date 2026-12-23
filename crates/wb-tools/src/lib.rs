@@ -9,6 +9,9 @@ use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
 
 use anyhow::{Context, Result, bail, ensure};
 
@@ -86,7 +89,8 @@ pub struct EditPreview {
 }
 
 /// Whether an edit creates or replaces a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum EditOperation {
     Create,
     Replace,
@@ -97,6 +101,184 @@ pub enum EditOperation {
 pub struct AppliedEdit {
     pub preview: EditPreview,
     pub written: bool,
+}
+
+
+
+/// Maximum number of files accepted in one model-proposed edit plan.
+pub const MAX_PLAN_EDITS: usize = 12;
+/// Maximum aggregate UTF-8 content carried by one edit plan.
+pub const MAX_PLAN_BYTES: usize = 512 * 1024;
+
+/// A strict, versioned JSON plan proposed by the single configured model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditPlan {
+    pub version: u32,
+    pub summary: String,
+    pub edits: Vec<PlannedFileEdit>,
+}
+
+/// One complete create/replace operation in an edit plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlannedFileEdit {
+    /// Workspace-relative path using forward slashes.
+    pub path: String,
+    pub operation: EditOperation,
+    /// Exact previous content for replacements; omitted for new files.
+    #[serde(default)]
+    pub expected: Option<String>,
+    /// Complete replacement or new-file content.
+    pub content: String,
+}
+
+impl EditPlan {
+    /// Parse a model response containing one JSON object, optionally fenced.
+    pub fn parse_response(response: &str) -> Result<Self> {
+        let json = extract_json_object(response)?;
+        let plan: Self = serde_json::from_str(json).context("model edit plan is not valid JSON")?;
+        plan.validate()?;
+        Ok(plan)
+    }
+
+    /// Validate plan version, paths, uniqueness, and content budgets.
+    pub fn validate(&self) -> Result<()> {
+        ensure!(self.version == 1, "unsupported edit plan version: {}", self.version);
+        ensure!(
+            !self.summary.trim().is_empty() && self.summary.chars().count() <= 500,
+            "edit plan summary must contain 1 to 500 characters"
+        );
+        ensure!(
+            self.edits.len() <= MAX_PLAN_EDITS,
+            "edit plan exceeds the maximum of {} files",
+            MAX_PLAN_EDITS
+        );
+
+        let mut paths = HashSet::with_capacity(self.edits.len());
+        let mut total_bytes = self.summary.len();
+        for edit in &self.edits {
+            ensure!(!edit.path.trim().is_empty(), "edit path cannot be empty");
+            ensure!(
+                edit.path.len() <= 512 && !edit.path.contains('\\') && !edit.path.contains('\0'),
+                "edit path must be a relative UTF-8 path using forward slashes"
+            );
+            let normalized = edit.path.split('/').collect::<Vec<_>>().join("/");
+            ensure!(
+                paths.insert(normalized),
+                "edit plan contains a duplicate path: {}",
+                edit.path
+            );
+            ensure!(
+                !edit.content.as_bytes().contains(&0),
+                "binary/NUL content is not accepted: {}",
+                edit.path
+            );
+            ensure!(
+                edit.content.len() <= DEFAULT_MAX_FILE_BYTES,
+                "file content exceeds the per-file limit: {}",
+                edit.path
+            );
+
+            match (&edit.operation, &edit.expected) {
+                (EditOperation::Create, None) => {}
+                (EditOperation::Create, Some(_)) => {
+                    bail!("create operation must not include expected content: {}", edit.path);
+                }
+                (EditOperation::Replace, Some(expected)) => {
+                    ensure!(
+                        !expected.as_bytes().contains(&0),
+                        "expected content contains binary/NUL data: {}",
+                        edit.path
+                    );
+                    ensure!(
+                        expected.len() <= DEFAULT_MAX_FILE_BYTES,
+                        "expected content exceeds the per-file limit: {}",
+                        edit.path
+                    );
+                    total_bytes = total_bytes.saturating_add(expected.len());
+                }
+                (EditOperation::Replace, None) => {
+                    bail!("replace operation requires exact expected content: {}", edit.path);
+                }
+            }
+            total_bytes = total_bytes.saturating_add(edit.content.len());
+            ensure!(
+                total_bytes <= MAX_PLAN_BYTES,
+                "edit plan exceeds the aggregate content limit of {} bytes",
+                MAX_PLAN_BYTES
+            );
+        }
+        Ok(())
+    }
+
+    /// Convert the validated plan into guarded workspace operations.
+    pub fn to_file_edits(&self) -> Result<Vec<FileEdit>> {
+        self.validate()?;
+        self.edits
+            .iter()
+            .map(|edit| {
+                let path = PathBuf::from(&edit.path);
+                match (&edit.operation, &edit.expected) {
+                    (EditOperation::Create, None) => {
+                        Ok(FileEdit::create(path, edit.content.clone()))
+                    }
+                    (EditOperation::Replace, Some(expected)) => Ok(FileEdit::replace(
+                        path,
+                        expected.clone(),
+                        edit.content.clone(),
+                    )),
+                    _ => bail!("invalid operation precondition for {}", edit.path),
+                }
+            })
+            .collect()
+    }
+}
+
+/// A file edit that passed workspace path and precondition checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedEdit {
+    pub edit: FileEdit,
+    pub preview: EditPreview,
+}
+
+fn extract_json_object(response: &str) -> Result<&str> {
+    let candidate = response.trim();
+    let bytes = candidate.as_bytes();
+    let start = bytes
+        .iter()
+        .position(|byte| *byte == b'{')
+        .context("model response does not contain a JSON object")?;
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+
+    for (index, byte) in bytes.iter().enumerate().skip(start) {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if *byte == b'\\' {
+                escaped = true;
+            } else if *byte == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+
+        match *byte {
+            b'"' => in_string = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Ok(&candidate[start..=index]);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    bail!("model response contains an incomplete JSON object")
 }
 
 impl Workspace {
@@ -129,6 +311,23 @@ impl Workspace {
     /// Return the canonical workspace root.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+
+    /// Validate every path and precondition before asking the user to approve.
+    pub fn preview_plan(&self, plan: &EditPlan) -> Result<Vec<PreparedEdit>> {
+        let edits = plan.to_file_edits()?;
+        let mut prepared = Vec::with_capacity(edits.len());
+        for edit in edits {
+            let preview = self.preview_edit(&edit)?;
+            prepared.push(PreparedEdit { edit, preview });
+        }
+        Ok(prepared)
+    }
+
+    /// Re-check the original content and apply one previously previewed edit.
+    pub fn apply_prepared_edit(&self, prepared: &PreparedEdit) -> Result<AppliedEdit> {
+        self.apply_edit(&prepared.edit)
     }
 
     /// Read a bounded UTF-8 file without intentionally following symlinks.
@@ -607,4 +806,120 @@ mod tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn parses_json_edit_plan_with_or_without_code_fence() {
+        let json = r#"{"version":1,"summary":"Update a file","edits":[{"path":"src/lib.rs","operation":"replace","expected":"old","content":"new"}]}"#;
+        let plain = EditPlan::parse_response(json).unwrap();
+        let fence = char::from(96).to_string().repeat(3);
+        let fenced_response = format!("{fence}json\n{json}\n{fence}");
+        let fenced = EditPlan::parse_response(&fenced_response).unwrap();
+        assert_eq!(plain, fenced);
+        assert_eq!(plain.to_file_edits().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn rejects_unknown_fields_and_invalid_preconditions() {
+        let unknown = r#"{"version":1,"summary":"bad","extra":true,"edits":[]}"#;
+        assert!(EditPlan::parse_response(unknown).is_err());
+        let missing_expected = r#"{"version":1,"summary":"bad","edits":[{"path":"src/lib.rs","operation":"replace","content":"new"}]}"#;
+        assert!(EditPlan::parse_response(missing_expected).is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_paths_and_oversized_plans() {
+        let duplicate = EditPlan {
+            version: 1,
+            summary: "duplicate".to_owned(),
+            edits: vec![
+                PlannedFileEdit {
+                    path: "src/lib.rs".to_owned(),
+                    operation: EditOperation::Create,
+                    expected: None,
+                    content: "a".to_owned(),
+                },
+                PlannedFileEdit {
+                    path: "src/lib.rs".to_owned(),
+                    operation: EditOperation::Create,
+                    expected: None,
+                    content: "b".to_owned(),
+                },
+            ],
+        };
+        assert!(duplicate.validate().is_err());
+        let too_many = EditPlan {
+            version: 1,
+            summary: "too many".to_owned(),
+            edits: (0..=MAX_PLAN_EDITS)
+                .map(|index| PlannedFileEdit {
+                    path: format!("src/{index}.rs"),
+                    operation: EditOperation::Create,
+                    expected: None,
+                    content: "x".to_owned(),
+                })
+                .collect(),
+        };
+        assert!(too_many.validate().is_err());
+    }
+
+    #[test]
+    fn previews_all_plan_edits_before_applying_any() {
+        let (root, workspace) = workspace();
+        fs::write(root.join("src/lib.rs"), "old\n").unwrap();
+        let plan = EditPlan {
+            version: 1,
+            summary: "Update source".to_owned(),
+            edits: vec![
+                PlannedFileEdit {
+                    path: "src/lib.rs".to_owned(),
+                    operation: EditOperation::Replace,
+                    expected: Some("old\n".to_owned()),
+                    content: "new\n".to_owned(),
+                },
+                PlannedFileEdit {
+                    path: "src/new.rs".to_owned(),
+                    operation: EditOperation::Create,
+                    expected: None,
+                    content: "pub fn answer() -> u8 { 42 }\n".to_owned(),
+                },
+            ],
+        };
+        let prepared = workspace.preview_plan(&plan).unwrap();
+        assert_eq!(prepared.len(), 2);
+        assert!(!root.join("src/new.rs").exists());
+        assert_eq!(fs::read_to_string(root.join("src/lib.rs")).unwrap(), "old\n");
+        for edit in &prepared {
+            workspace.apply_prepared_edit(edit).unwrap();
+        }
+        assert_eq!(fs::read_to_string(root.join("src/lib.rs")).unwrap(), "new\n");
+        assert!(root.join("src/new.rs").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_path_in_plan_aborts_preview_of_every_edit() {
+        let (root, workspace) = workspace();
+        let plan = EditPlan {
+            version: 1,
+            summary: "Must not partially prepare".to_owned(),
+            edits: vec![
+                PlannedFileEdit {
+                    path: "src/new.rs".to_owned(),
+                    operation: EditOperation::Create,
+                    expected: None,
+                    content: "safe".to_owned(),
+                },
+                PlannedFileEdit {
+                    path: "../outside.rs".to_owned(),
+                    operation: EditOperation::Create,
+                    expected: None,
+                    content: "unsafe".to_owned(),
+                },
+            ],
+        };
+        assert!(workspace.preview_plan(&plan).is_err());
+        assert!(!root.join("src/new.rs").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
 }
