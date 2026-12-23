@@ -223,7 +223,7 @@ mod tests {
 
         invalid = shape();
         invalid.embedding_dimensions = 4095;
-        assert!(estimate_memory(0, 1024 * MIB, invalid, 2048).is_err());
+        assert!(estimate_memory(0, 1024 * MIB, invalid, 2048, 0).is_err());
     }
 
     #[test]
