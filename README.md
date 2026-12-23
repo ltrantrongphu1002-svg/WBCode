@@ -1,6 +1,6 @@
 # WB Code
 
-**Author: WhiteBlack** · **License: MIT** · **Status: Phase 3 — one model, up to five code agents**
+**Author: WhiteBlack** · **License: MIT** · **Status: Phase 4 foundation — guarded workspace file tools**
 
 WB Code is a private, local-first AI coding agent project written in Rust. It is designed for one local user and prioritizes using the available machine resources rather than enforcing a small shared-service quota. The inference architecture is deliberately **one model only**: one GGUF file, one loaded model instance, and one central inference runtime shared by every AI capability.
 
@@ -30,9 +30,10 @@ The foundation and local inference slice provide a Cargo workspace, validated co
 - `wb config init|show` manages the starter configuration.
 - One CPU-only GGUF runtime based on llama.cpp, with token streaming and generation metrics.
 - A cooperative memory preflight using model dimensions, an estimated F16 KV cache, available RAM and process RSS sampling.
+- `wb-tools` provides bounded UTF-8 workspace reads, non-mutating edit previews, and explicit create/replace operations guarded by exact previous content.
 - GitHub Actions checks formatting, Clippy, tests, CLI smoke tests, RustSec advisories, and the single-model architecture rule.
 
-The other workspace crates are documented scaffolds. They are not additional inference engines: `wb-agent` will implement one agent loop over the shared model; `wb-orchestrator` will sequence that loop and its tools. Memory, search, index, MCP, browser, safety, TUI, and GUI components must call through or supply data to that same application flow.
+`wb-agent` implements up to five sequential coding roles and `wb-orchestrator` supplies the shared read-only source snapshot. `wb-tools` now provides a guarded file API, but it is not yet wired to structured model proposals or the CLI approval flow. The remaining memory, search, index, MCP, browser, safety, TUI, and GUI crates remain separate capability work; none may load another model.
 
 ## Requirements
 
@@ -144,7 +145,7 @@ The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds
 | `wb-agent` | Up to five sequential coding roles sharing the same model |
 | `wb-orchestrator` | Codebase snapshot and single-model coding-agent workflow |
 | `wb-memory` | Working/project/long-term memory; data store only, no embedding model |
-| `wb-tools` | Sandboxed tools and execution |
+| `wb-tools` | Project-scoped UTF-8 reads, previews, and guarded create/replace; no shell execution |
 | `wb-search` | Search retrieval and source verification; no search/reranker model |
 | `wb-index` | AST, symbol, and local code index; no embedding model |
 | `wb-mcp` | MCP client/server |
@@ -155,7 +156,7 @@ The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds
 | `wb-tui` | Terminal interface |
 | `wb-gui` | Desktop interface |
 
-Architectural decisions and dependency sources are recorded in [ADR 0001](docs/decisions/0001-phase-1-foundation.md), [ADR 0002](docs/decisions/0002-local-gguf-runtime.md), and [ADR 0003](docs/decisions/0003-single-model-architecture.md).
+Architectural decisions and dependency sources are recorded in [ADR 0001](docs/decisions/0001-phase-1-foundation.md), [ADR 0002](docs/decisions/0002-local-gguf-runtime.md), [ADR 0003](docs/decisions/0003-single-model-architecture.md), and [ADR 0004](docs/decisions/0004-safe-workspace-file-tools.md).
 
 ## Quality checks
 
@@ -177,7 +178,8 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 - The memory guard is cooperative and does not enforce a hard RSS ceiling. Auto mode reserves 1 GiB for the OS, but actual native allocations can still spike between RSS samples.
 - No model is bundled or downloaded automatically; users supply one licensed GGUF file.
 - No official cross-platform native inference build has been validated on Windows/macOS yet.
-- Autonomous file editing, sandboxed command execution, index/RAG, MCP, browser integration, GUI, and TUI remain future implementation phases.
+- The `wb code` workflow still does not apply model-generated edits automatically; the guarded file API must be connected to structured proposals and explicit approval.
+- Shell/process execution, index/RAG, MCP, browser integration, GUI, and TUI remain future implementation phases.
 - Linux CI is not a substitute for Windows/macOS build tests.
 
 Do not interpret the memory estimate as a guarantee that every GGUF model will fit. Test the exact model, context size and target machine before relying on its resource profile. Context beyond the model's trained length requires suitable RoPE/scaling support and may reduce output quality.
