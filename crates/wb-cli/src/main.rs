@@ -709,7 +709,10 @@ fn run_inference(
         "Mô hình: {} tham số | {} layers | {} KV heads",
         info.parameters, info.layers, info.kv_heads
     );
-    eprintln!("GPU offload: {} layers | prompt batch: {}", info.gpu_layers, info.batch_size);
+    eprintln!(
+        "GPU offload: {} layers | prompt batch: {}",
+        info.gpu_layers, info.batch_size
+    );
     eprintln!(
         "Context: {} tokens (model training limit: {}) | KV cache dự kiến: {:.2} GiB",
         info.context_tokens,
