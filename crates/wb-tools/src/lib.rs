@@ -163,7 +163,11 @@ impl EditPlan {
                 edit.path.len() <= 512 && !edit.path.contains('\\') && !edit.path.contains('\0'),
                 "edit path must be a relative UTF-8 path using forward slashes"
             );
-            let normalized = edit.path.split('/').collect::<Vec<_>>().join("/");
+            let normalized = Path::new(&edit.path)
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
             ensure!(
                 paths.insert(normalized),
                 "edit plan contains a duplicate path: {}",
@@ -828,6 +832,25 @@ mod tests {
 
     #[test]
     fn rejects_duplicate_paths_and_oversized_plans() {
+        let normalized_duplicate = EditPlan {
+            version: 1,
+            summary: "normalized duplicate".to_owned(),
+            edits: vec![
+                PlannedFileEdit {
+                    path: "src//lib.rs".to_owned(),
+                    operation: EditOperation::Create,
+                    expected: None,
+                    content: "a".to_owned(),
+                },
+                PlannedFileEdit {
+                    path: "src/lib.rs".to_owned(),
+                    operation: EditOperation::Create,
+                    expected: None,
+                    content: "b".to_owned(),
+                },
+            ],
+        };
+        assert!(normalized_duplicate.validate().is_err());
         let duplicate = EditPlan {
             version: 1,
             summary: "duplicate".to_owned(),
