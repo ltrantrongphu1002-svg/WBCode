@@ -206,6 +206,41 @@ pub struct GenerationStats {
     pub peak_process_rss_bytes: u64,
 }
 
+/// Estimate the number of conventional full-attention layers for preflight KV sizing.
+///
+/// Qwen35-family models use recurrent/linear attention in most blocks. Upstream
+/// llama.cpp defaults to one full-attention block per four layers. GGUFs can
+/// override this with a recurrent-layer array, which this binding does not
+/// expose as a typed array; add a 50% margin to the scalar/default estimate.
+fn estimate_kv_cache_layers(model: &LlamaModel) -> Result<u32> {
+    let layers = u32::try_from(model.n_layer().max(0))
+        .context("model reports an invalid transformer layer count")?;
+    ensure!(layers > 0, "model has no transformer layers");
+
+    if !model.is_hybrid() {
+        return Ok(layers);
+    }
+
+    let interval = [
+        "qwen35.full_attention_interval",
+        "qwen35moe.full_attention_interval",
+    ]
+    .into_iter()
+    .find_map(|key| {
+        model
+            .meta_val_str(key, 64)
+            .ok()
+            .and_then(|value| value.trim().parse::<u32>().ok())
+            .filter(|value| *value > 0)
+    })
+    .unwrap_or(4);
+
+    let full_attention_layers = layers.div_ceil(interval).max(1);
+    Ok(full_attention_layers
+        .saturating_add(full_attention_layers.div_ceil(2))
+        .min(layers))
+}
+
 fn fallback_chat_prompt(system_message: &str, user_message: &str) -> String {
     format!("{system_message}\n\n{user_message}")
 }
@@ -266,7 +301,11 @@ impl LocalModel {
 
         // Keep the fitting result alive until the model has been loaded: its
         // C parameters retain pointers into the result's tensor-split buffers.
-        let fit_result = if gpu_requested {
+        // Fit when the user requests GPU offload or leaves context in auto mode.
+        // CPU-only runs also benefit: a 262K trained context is not allocated
+        // blindly when system RAM cannot sustain its KV cache.
+        let should_fit = gpu_requested || options.context_tokens == 0;
+        let fit_result = if should_fit {
             let mut fit_options = FitParams::default()
                 .with_n_ctx_min(2_048)
                 .with_context_params(
@@ -274,15 +313,15 @@ impl LocalModel {
                         .with_n_ctx(NonZeroU32::new(options.context_tokens)),
                 );
             if !options.gpu_layers_auto {
-                // Preserve the exact manual layer request; fit_params probes
-                // whether it fits instead of silently reducing the count.
+                // Preserve exact manual settings. CPU-only auto-fit forces
+                // zero GPU layers while still letting llama.cpp fit context.
                 fit_options = fit_options.with_model_params(
                     LlamaModelParams::default().with_n_gpu_layers(options.gpu_layers),
                 );
             }
             Some(
                 fit_params(&backend, path, fit_options)
-                    .context("llama.cpp could not fit the requested model layers/context to available device memory")?,
+                    .context("llama.cpp could not fit the selected model/context to available device memory")?,
             )
         } else {
             None
@@ -374,6 +413,7 @@ impl LocalModel {
         };
         let shape = ModelShape {
             layers: model.n_layer(),
+            kv_cache_layers: estimate_kv_cache_layers(&model)? as i32,
             embedding_dimensions: model.n_embd(),
             attention_heads: model.n_head(),
             kv_heads,
@@ -514,7 +554,7 @@ impl LocalModel {
                 {"role": "user", "content": user_message}
             ]);
             let params = ChatApplyParams::new(messages.to_string())
-                .with_enable_thinking(self.chat_template_supports_thinking);
+                .with_enable_thinking(false);
             match templates.apply(&params) {
                 Ok(applied) => applied
                     .tokenize_prompt(&self.model, AddBos::Always)
