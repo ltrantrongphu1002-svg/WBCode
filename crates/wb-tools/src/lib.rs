@@ -5,11 +5,11 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -144,7 +144,11 @@ impl EditPlan {
 
     /// Validate plan version, paths, uniqueness, and content budgets.
     pub fn validate(&self) -> Result<()> {
-        ensure!(self.version == 1, "unsupported edit plan version: {}", self.version);
+        ensure!(
+            self.version == 1,
+            "unsupported edit plan version: {}",
+            self.version
+        );
         ensure!(
             !self.summary.trim().is_empty() && self.summary.chars().count() <= 500,
             "edit plan summary must contain 1 to 500 characters"
@@ -187,7 +191,10 @@ impl EditPlan {
             match (&edit.operation, &edit.expected) {
                 (EditOperation::Create, None) => {}
                 (EditOperation::Create, Some(_)) => {
-                    bail!("create operation must not include expected content: {}", edit.path);
+                    bail!(
+                        "create operation must not include expected content: {}",
+                        edit.path
+                    );
                 }
                 (EditOperation::Replace, Some(expected)) => {
                     ensure!(
@@ -203,7 +210,10 @@ impl EditPlan {
                     total_bytes = total_bytes.saturating_add(expected.len());
                 }
                 (EditOperation::Replace, None) => {
-                    bail!("replace operation requires exact expected content: {}", edit.path);
+                    bail!(
+                        "replace operation requires exact expected content: {}",
+                        edit.path
+                    );
                 }
             }
             total_bytes = total_bytes.saturating_add(edit.content.len());
@@ -316,7 +326,6 @@ impl Workspace {
     pub fn root(&self) -> &Path {
         &self.root
     }
-
 
     /// Validate every path and precondition before asking the user to approve.
     pub fn preview_plan(&self, plan: &EditPlan) -> Result<Vec<PreparedEdit>> {
@@ -910,11 +919,17 @@ mod tests {
         let prepared = workspace.preview_plan(&plan).unwrap();
         assert_eq!(prepared.len(), 2);
         assert!(!root.join("src/new.rs").exists());
-        assert_eq!(fs::read_to_string(root.join("src/lib.rs")).unwrap(), "old\n");
+        assert_eq!(
+            fs::read_to_string(root.join("src/lib.rs")).unwrap(),
+            "old\n"
+        );
         for edit in &prepared {
             workspace.apply_prepared_edit(edit).unwrap();
         }
-        assert_eq!(fs::read_to_string(root.join("src/lib.rs")).unwrap(), "new\n");
+        assert_eq!(
+            fs::read_to_string(root.join("src/lib.rs")).unwrap(),
+            "new\n"
+        );
         assert!(root.join("src/new.rs").exists());
         fs::remove_dir_all(root).unwrap();
     }
@@ -944,5 +959,4 @@ mod tests {
         assert!(!root.join("src/new.rs").exists());
         fs::remove_dir_all(root).unwrap();
     }
-
 }
