@@ -104,7 +104,10 @@ impl Workspace {
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let requested_root = root.as_ref();
         let root = requested_root.canonicalize().with_context(|| {
-            format!("cannot resolve workspace root: {}", requested_root.display())
+            format!(
+                "cannot resolve workspace root: {}",
+                requested_root.display()
+            )
         })?;
         ensure!(root.is_dir(), "workspace root is not a directory");
         Ok(Self {
@@ -115,7 +118,10 @@ impl Workspace {
 
     /// Change the per-file byte limit. A zero limit is invalid.
     pub fn with_max_file_bytes(mut self, max_file_bytes: usize) -> Result<Self> {
-        ensure!(max_file_bytes > 0, "maximum file size must be greater than zero");
+        ensure!(
+            max_file_bytes > 0,
+            "maximum file size must be greater than zero"
+        );
         self.max_file_bytes = max_file_bytes;
         Ok(self)
     }
@@ -181,9 +187,7 @@ impl Workspace {
                 let _ = fs::remove_file(&temporary);
                 result
             }
-            ExpectedFileState::Exact(_) => {
-                self.replace_existing(&temporary, &target, &edit.path)
-            }
+            ExpectedFileState::Exact(_) => self.replace_existing(&temporary, &target, &edit.path),
         };
 
         if let Err(error) = result {
@@ -222,10 +226,16 @@ impl Workspace {
             (ExpectedFileState::Missing, None) => Ok(()),
             (ExpectedFileState::Exact(expected), Some(actual)) if expected == actual => Ok(()),
             (ExpectedFileState::Missing, Some(_)) => {
-                bail!("edit conflict: target already exists: {}", edit.path.display());
+                bail!(
+                    "edit conflict: target already exists: {}",
+                    edit.path.display()
+                );
             }
             (ExpectedFileState::Exact(_), None) => {
-                bail!("edit conflict: target no longer exists: {}", edit.path.display());
+                bail!(
+                    "edit conflict: target no longer exists: {}",
+                    edit.path.display()
+                );
             }
             (ExpectedFileState::Exact(_), Some(_)) => {
                 bail!(
@@ -265,7 +275,10 @@ impl Workspace {
 
         for part in &components {
             ensure!(
-                !part.as_os_str().to_string_lossy().eq_ignore_ascii_case(".git"),
+                !part
+                    .as_os_str()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(".git"),
                 "access to .git is blocked"
             );
         }
@@ -306,14 +319,13 @@ impl Workspace {
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
-                return Err(error)
-                    .with_context(|| format!("cannot inspect {}", target.display()));
+                return Err(error).with_context(|| format!("cannot inspect {}", target.display()));
             }
         }
 
-        let canonical_parent = parent.canonicalize().with_context(|| {
-            format!("cannot resolve workspace parent: {}", parent.display())
-        })?;
+        let canonical_parent = parent
+            .canonicalize()
+            .with_context(|| format!("cannot resolve workspace parent: {}", parent.display()))?;
         ensure!(
             canonical_parent.starts_with(&self.root),
             "workspace path escapes the selected project directory"
@@ -329,7 +341,10 @@ impl Workspace {
                 return Err(error).with_context(|| format!("cannot inspect {}", target.display()));
             }
         };
-        ensure!(!metadata.file_type().is_symlink(), "symbolic-link files are not allowed");
+        ensure!(
+            !metadata.file_type().is_symlink(),
+            "symbolic-link files are not allowed"
+        );
         ensure!(metadata.is_file(), "workspace target is not a regular file");
         ensure!(
             metadata.len() <= self.max_file_bytes as u64,
@@ -337,7 +352,8 @@ impl Workspace {
             target.display()
         );
 
-        let file = File::open(target).with_context(|| format!("cannot open {}", target.display()))?;
+        let file =
+            File::open(target).with_context(|| format!("cannot open {}", target.display()))?;
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
         file.take(self.max_file_bytes as u64 + 1)
             .read_to_end(&mut bytes)
@@ -346,7 +362,10 @@ impl Workspace {
             bytes.len() <= self.max_file_bytes,
             "file grew beyond the configured size limit"
         );
-        ensure!(!bytes.contains(&0), "binary content is not accepted as text");
+        ensure!(
+            !bytes.contains(&0),
+            "binary content is not accepted as text"
+        );
         let content = String::from_utf8(bytes)
             .with_context(|| format!("file is not valid UTF-8: {}", target.display()))?;
         Ok(Some((content, metadata.permissions())))
@@ -370,9 +389,8 @@ impl Workspace {
                 Ok(file) => file,
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => {
-                    return Err(error).with_context(|| {
-                        format!("cannot stage edit for {}", target.display())
-                    });
+                    return Err(error)
+                        .with_context(|| format!("cannot stage edit for {}", target.display()));
                 }
             };
 
@@ -435,18 +453,20 @@ impl Workspace {
                                 backup.display()
                             );
                         }
-                        return Err(install_error)
-                            .with_context(|| format!("cannot replace {}", relative_path.display()));
+                        return Err(install_error).with_context(|| {
+                            format!("cannot replace {}", relative_path.display())
+                        });
                     }
                     fs::remove_file(&backup).with_context(|| {
-                        format!("edit applied but backup cleanup failed: {}", backup.display())
+                        format!(
+                            "edit applied but backup cleanup failed: {}",
+                            backup.display()
+                        )
                     })?;
                     Ok(())
                 }
-                Err(error) => {
-                    Err(error)
-                        .with_context(|| format!("cannot replace {}", relative_path.display()))
-                }
+                Err(error) => Err(error)
+                    .with_context(|| format!("cannot replace {}", relative_path.display())),
             }
         }
     }
@@ -490,7 +510,10 @@ mod tests {
         let preview = workspace.preview_edit(&edit).unwrap();
         assert_eq!(preview.operation, EditOperation::Replace);
         assert!(preview.changed);
-        assert_eq!(fs::read_to_string(root.join("src/lib.rs")).unwrap(), "old\n");
+        assert_eq!(
+            fs::read_to_string(root.join("src/lib.rs")).unwrap(),
+            "old\n"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -500,7 +523,10 @@ mod tests {
         fs::write(root.join("src/lib.rs"), "old\n").unwrap();
         let edit = FileEdit::replace("src/lib.rs", "old\n", "new\n");
         assert!(workspace.apply_edit(&edit).unwrap().written);
-        assert_eq!(fs::read_to_string(root.join("src/lib.rs")).unwrap(), "new\n");
+        assert_eq!(
+            fs::read_to_string(root.join("src/lib.rs")).unwrap(),
+            "new\n"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -568,9 +594,17 @@ mod tests {
     #[test]
     fn rejects_binary_and_oversized_content() {
         let (root, workspace) = workspace();
-        assert!(workspace.preview_edit(&FileEdit::create("src/bin.txt", "hi\0there")).is_err());
+        assert!(
+            workspace
+                .preview_edit(&FileEdit::create("src/bin.txt", "hi\0there"))
+                .is_err()
+        );
         let small_limit = workspace.clone().with_max_file_bytes(4).unwrap();
-        assert!(small_limit.preview_edit(&FileEdit::create("src/large.txt", "12345")).is_err());
+        assert!(
+            small_limit
+                .preview_edit(&FileEdit::create("src/large.txt", "12345"))
+                .is_err()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }
