@@ -259,6 +259,8 @@ fn run() -> Result<()> {
             project,
             agents,
             agent_max_tokens,
+            edit,
+            edit_plan_max_tokens,
             context_tokens,
             memory_budget_mib,
             threads,
@@ -274,6 +276,8 @@ fn run() -> Result<()> {
                 agent_count: agents,
                 max_tokens_per_agent: agent_max_tokens,
             },
+            edit,
+            edit_plan_max_tokens,
             RuntimeOptions {
                 context_tokens,
                 threads,
@@ -306,10 +310,18 @@ fn run_code_task(
     project: PathBuf,
     task: String,
     workflow_options: CodeWorkflowOptions,
+    generate_edits: bool,
+    edit_plan_max_tokens: u32,
     runtime_options: RuntimeOptions,
     generation_options: GenerationOptions,
 ) -> Result<()> {
     workflow_options.validate()?;
+    if generate_edits {
+        anyhow::ensure!(
+            (128..=8_192).contains(&edit_plan_max_tokens),
+            "edit plan token cap must be between 128 and 8192"
+        );
+    }
     eprintln!(
         "Đang nạp đúng một model GGUF trên CPU: {}",
         model_path.display()
