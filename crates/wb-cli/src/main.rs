@@ -410,7 +410,7 @@ fn review_and_apply_edits(
     project: &PathBuf,
     task: &str,
     snapshot: &wb_orchestrator::ProjectContext,
-    agent_results: &[wb_agent::AgentResult],
+    agent_results: &[wb_orchestrator::AgentResult],
     max_tokens: u32,
 ) -> Result<()> {
     eprintln!("Đang tạo kế hoạch sửa file JSON bằng cùng model...");
