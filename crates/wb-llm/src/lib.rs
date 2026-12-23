@@ -319,10 +319,9 @@ impl LocalModel {
                     LlamaModelParams::default().with_n_gpu_layers(options.gpu_layers),
                 );
             }
-            Some(
-                fit_params(&backend, path, fit_options)
-                    .context("llama.cpp could not fit the selected model/context to available device memory")?,
-            )
+            Some(fit_params(&backend, path, fit_options).context(
+                "llama.cpp could not fit the selected model/context to available device memory",
+            )?)
         } else {
             None
         };
@@ -553,8 +552,7 @@ impl LocalModel {
                 {"role": "system", "content": system_message},
                 {"role": "user", "content": user_message}
             ]);
-            let params = ChatApplyParams::new(messages.to_string())
-                .with_enable_thinking(false);
+            let params = ChatApplyParams::new(messages.to_string()).with_enable_thinking(false);
             match templates.apply(&params) {
                 Ok(applied) => applied
                     .tokenize_prompt(&self.model, AddBos::Always)

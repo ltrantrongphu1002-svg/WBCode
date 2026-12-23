@@ -28,7 +28,7 @@ The current foundation includes a Cargo workspace, validated configuration, stru
 - Strict, versioned `wb.toml` configuration with Vietnamese defaults.
 - `wb doctor` reports platform, logical CPU count, host/container memory and a clearly labelled profile heuristic.
 - `wb config init|show` manages the starter configuration.
-- One CPU-only GGUF runtime based on llama.cpp, with token streaming and generation metrics; its GGUF chat template is cached once and used for all five sequential roles, with plaintext-safe fallback when no usable template exists.
+- One local GGUF runtime based on llama.cpp, with cached GGUF chat templates, split prefill/decode metrics, tuned prompt batching, CPU-by-default execution, and optional CUDA/Vulkan/WebGPU/Metal layer offload.
 - A cooperative memory preflight using model dimensions, an estimated F16 KV cache, available RAM and process RSS sampling.
 - GitHub Actions checks formatting, Clippy, tests, CLI smoke tests, RustSec advisories, and the single-model architecture rule.
 - An independent policy crate blocks path traversal, symlink traversal, protected secret paths, shell interpreters, network tools, destructive filesystem commands, Git push/pull/fetch/clone, and destructive Git reset/clean.
@@ -36,6 +36,16 @@ The current foundation includes a Cargo workspace, validated configuration, stru
 - Direct process execution is never routed through a shell. Build/test/unknown commands require a matching approval grant, with execution timeout and bounded stdout/stderr.
 
 The remaining workspace crates are documented scaffolds. They are not additional inference engines: `wb-agent` will implement one agent loop over the shared model; `wb-orchestrator` will sequence that loop and its tools. Memory, search, index, MCP, browser, safety, TUI, and GUI components must call through or supply data to that same application flow.
+
+## Recommended local coding model: Qwen3.8-27B
+
+WB Code's recommended single-model profile is **Qwen3.8-27B GGUF**. The official model is a dense 27B-parameter model with 64 layers and a native 262,144-token context. Its hybrid layout uses three Gated DeltaNet/linear-attention blocks for each full-attention block. The GGUF community listing identifies its architecture as `qwen35`; the pinned llama.cpp revision in this workspace includes that architecture.
+
+Available community GGUF sizes include approximately 17.4 GB for Q4_K_M and 20.9 GB for Q5_K_M. Those are weight-file sizes, not total runtime requirements: reserve additional RAM/VRAM for context, KV cache, scratch buffers and the operating system. Q4_K_M is the practical starting point; choose Q5_K_M only when the machine has comfortable extra memory. WB Code does not download or load a second model automatically.
+
+Qwen reports strong results on its coding/agentic evaluations (including SWE-bench Pro and Terminal Bench 2.1), but these are vendor-reported scores under a specified harness and do not guarantee the same results on this local runtime. The base model is Apache-2.0. Review the license and source of the exact GGUF quantization you download.
+
+WB Code starts with one GGUF, one loaded `LocalModel`, one shared inference runtime and up to five sequential prompt-specialized roles. The current coding path sends text source/task context; the model's vision capability is not yet wired into image/video project input. Thinking is disabled in the streamed coding path so private reasoning tokens are not printed to the terminal.
 
 ## Requirements
 
@@ -62,7 +72,7 @@ cargo run -p wb-cli -- run --help
 cargo run -p wb-cli -- code --help
 ```
 
-Run the one local GGUF model on CPU (download model weights separately and review their license):
+Run the one local GGUF model (download exactly one model file separately and review its license):
 
 ```sh
 cargo run --release -p wb-cli -- run \
@@ -91,18 +101,45 @@ The five roles are Architect/Planner, Codebase Analyst, Implementer, Adversarial
 
 The --agents option accepts 1 through 5. The --agent-max-tokens option caps output separately for each role to prevent the team from consuming the whole context window in every pass. The model weights are loaded once; per-completion inference contexts are temporary runtime state associated with that same model.
 
-The runtime streams decoded UTF-8 chunks to stdout and prints context/RAM/token metrics to stderr. A zero setting means automatic maximum for the selected model and machine:
-- `--context-tokens 0`: use the context length recorded in the GGUF model's training metadata.
-- `--max-tokens 0`: generate until the model emits EOS or the remaining context is exhausted.
+The runtime streams decoded UTF-8 chunks to stdout and prints prefill throughput, decode throughput, end-to-end latency, selected GPU layer count, context and memory metrics to stderr. A zero setting selects an automatic resource-aware value:
+- `--context-tokens 0`: ask llama.cpp `fit_params` to choose a context that fits the currently available CPU/GPU memory, up to the GGUF training context. This applies to CPU-only runs too.
+- `--max-tokens 0`: generate until the model emits EOS or the remaining fitted context is exhausted.
 - `--memory-budget-mib 0`: use currently available system/container memory while keeping 1 GiB of headroom for the OS and other processes.
+- `--batch-size 0`: use a 2,048-token prompt batch (capped by context) with a 512-token micro-batch to bound scratch memory.
 
 You can set explicit values larger than the training context only when the model's RoPE/scaling configuration supports it; output quality and stability beyond the trained length are model-dependent. The runtime checks a KV-cache estimate and samples process RSS, but the guard is cooperative rather than an OS hard limit. No weights are bundled or fetched automatically: provide one GGUF file that you are licensed to use.
 
-Build the executable:
+Build the executable with the CPU backend (default):
 
 ```sh
 cargo build --release -p wb-cli
 ```
+
+Optional GPU backends are compile-time choices. Build only the backend supported by your GPU and driver:
+
+```sh
+# NVIDIA CUDA
+cargo build --release -p wb-cli --features wb-llm/cuda
+
+# Vulkan on supported Windows/Linux GPUs
+cargo build --release -p wb-cli --features wb-llm/vulkan
+
+# WebGPU
+cargo build --release -p wb-cli --features wb-llm/webgpu
+
+# Apple Metal
+cargo build --release -p wb-cli --features wb-llm/metal
+```
+
+Example for the recommended Qwen3.8-27B Q4_K_M GGUF:
+
+```sh
+wb code --model ./models/Qwen3.8-27B-Q4_K_M.gguf --project . \
+  --task "Audit and fix the highest-impact bug" --agents 5 \
+  --gpu-layers-auto --context-tokens 0 --batch-size 2048
+``
+
+`--gpu-layers-auto` uses llama.cpp's no-allocation fit probe to select an available GPU layer count and context. `--gpu-layers N` requests a specific layer count and is validated against the device fit. CPU-only builds remain the default and reject GPU flags instead of pretending to offload. The host-memory estimate for hybrid models is conservative and cooperative; the actual allocator/driver remains authoritative.
 
 The binary is named `wb` and is written under `target/release/` (or `target/debug/` for a debug build).
 
@@ -162,7 +199,7 @@ Configuration lookup order is: explicit `--config` path, `./wb.toml`, the operat
 
 `wb doctor` reads RAM information through `sysinfo`. On Linux it also considers the root cgroup memory limit when available, so a container limit is not hidden by a larger host total.
 
-The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds a preflight estimate based on GGUF file size, model dimensions, an estimated F16 KV cache, a native-runtime reserve, and current process/system memory. In auto mode it chooses the model's trained context length and uses currently available RAM minus 1 GiB of system headroom. It samples process RSS during generation and stops after a sample exceeds the configured budget. This is a **cooperative guard, not an operating-system hard cap**: native allocation spikes can happen between samples, memory mapping changes residency, and non-standard model architectures may differ from the estimate.
+The Balanced/Power recommendation remains a heuristic. The local GGUF runtime uses llama.cpp's memory-fit probe in context-auto mode, followed by a cooperative preflight estimate based on model dimensions, estimated full-attention KV layers (with a hybrid safety margin), host-resident weight share, native-runtime reserve, and current process/system memory. In auto mode it fits context up to the model's training limit and preserves 1 GiB of system headroom. It samples process RSS during generation and stops after a sample exceeds the configured budget. This is a **cooperative guard, not an operating-system hard cap**: native allocation spikes can happen between samples, memory mapping changes residency, and non-standard model architectures may differ from the estimate.
 
 ## Workspace layout
 
@@ -202,7 +239,7 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 
 ## Current limitations
 
-- Inference is CPU-only in this phase; CUDA, Metal, Vulkan and RPC backends are not enabled.
+- CPU remains the default build. CUDA, Metal, Vulkan and WebGPU are opt-in Cargo features; a CPU-only binary does not claim GPU acceleration.
 - The memory guard is cooperative and does not enforce a hard RSS ceiling. Auto mode reserves 1 GiB for the OS, but actual native allocations can still spike between RSS samples.
 - No model is bundled or downloaded automatically; users supply one licensed GGUF file.
 - No official cross-platform native inference build has been validated on Windows/macOS yet.
