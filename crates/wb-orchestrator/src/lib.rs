@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, ensure};
 use project::{ProjectSnapshot, collect_project_snapshot as collect_snapshot};
-pub use wb_agent::AgentRole;
-use wb_agent::{AgentResult, AgentTeam, MAX_CODE_AGENTS};
+pub use wb_agent::{AgentResult, AgentRole};
+use wb_agent::{AgentTeam, MAX_CODE_AGENTS};
 use wb_llm::{GenerationOptions, GenerationStats, LocalModel};
 pub use wb_tools::{EditOperation, EditPlan, EditPreview, ExpectedFileState, PreparedEdit, Workspace};
 
@@ -200,9 +200,11 @@ Return the JSON object now.
         handoffs = handoffs,
     );
 
-    let mut generation = GenerationOptions::default();
-    generation.max_tokens = max_tokens;
-    generation.temperature = 0.1;
+    let generation = GenerationOptions {
+        max_tokens,
+        temperature: 0.1,
+        ..GenerationOptions::default()
+    };
     let mut response = String::new();
     let stats = model.generate(&prompt, generation, |chunk| {
         response.push_str(chunk);
