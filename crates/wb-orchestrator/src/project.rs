@@ -1,16 +1,17 @@
 //! Deterministic, read-only source snapshot collection for coding tasks.
 
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
+use wb_safety::{is_sensitive_name, read_regular_file_bounded, redact_secrets, sha256_digest};
 
 const MAX_FILES: usize = 80;
 const MAX_DISCOVERED_FILES: usize = 2_000;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
-const MAX_FILE_CHARS: usize = 12_000;
+const MAX_FILE_CHARS: usize = 64_000;
 const MAX_DEPTH: usize = 10;
+const MAX_DIRECTORY_ENTRIES: usize = 20_000;
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -54,28 +55,55 @@ const INCLUDED_EXTENSIONS: &[&str] = &[
 pub(crate) struct ProjectSnapshot {
     pub root: PathBuf,
     pub files_included: usize,
+    pub included_paths: Vec<PathBuf>,
+    pub included_fingerprints: Vec<(PathBuf, [u8; 32])>,
     pub bytes_included: usize,
     pub truncated: bool,
     pub content: String,
 }
 
 struct Collector {
+    root: PathBuf,
     files: Vec<PathBuf>,
     truncated: bool,
 }
 
+fn read_bounded_directory_entries(
+    directory: &Path,
+    max_entries: usize,
+) -> Result<Vec<fs::DirEntry>> {
+    ensure!(max_entries > 0, "directory entry limit must be positive");
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(directory)
+        .with_context(|| format!("cannot list project directory {}", directory.display()))?
+    {
+        ensure!(
+            entries.len() < max_entries,
+            "project directory {} exceeds the {max_entries}-entry limit",
+            directory.display()
+        );
+        entries.push(entry?);
+    }
+    entries.sort_by_key(|entry| entry.file_name());
+    Ok(entries)
+}
+
 impl Collector {
     fn walk(&mut self, directory: &Path, depth: usize) -> Result<()> {
+        let canonical_directory = directory
+            .canonicalize()
+            .with_context(|| format!("cannot resolve directory {}", directory.display()))?;
+        ensure!(
+            canonical_directory == directory && canonical_directory.starts_with(&self.root),
+            "snapshot directory changed or escaped the canonical project root"
+        );
         if depth > MAX_DEPTH {
             self.truncated = true;
             return Ok(());
         }
 
-        let mut entries = fs::read_dir(directory)
-            .with_context(|| format!("cannot list project directory {}", directory.display()))?
-            .collect::<std::io::Result<Vec<_>>>()
-            .with_context(|| format!("cannot read entries in {}", directory.display()))?;
-        entries.sort_by_key(|entry| entry.file_name());
+        let entries = read_bounded_directory_entries(directory, MAX_DIRECTORY_ENTRIES)
+            .with_context(|| format!("cannot safely scan {}", directory.display()))?;
 
         for entry in entries {
             if self.files.len() >= MAX_DISCOVERED_FILES {
@@ -90,8 +118,11 @@ impl Collector {
             if file_type.is_symlink() {
                 continue;
             }
+            let name = entry.file_name();
+            if is_sensitive_name(&name) {
+                continue;
+            }
             if file_type.is_dir() {
-                let name = entry.file_name();
                 let name = name.to_string_lossy();
                 if IGNORED_DIRS.contains(&name.as_ref()) {
                     continue;
@@ -115,6 +146,7 @@ pub(crate) fn collect_project_snapshot(
     ensure!(canonical_root.is_dir(), "project path is not a directory");
 
     let mut collector = Collector {
+        root: canonical_root.clone(),
         files: Vec::new(),
         truncated: false,
     };
@@ -130,40 +162,30 @@ pub(crate) fn collect_project_snapshot(
     }
 
     let mut content = String::new();
+    let mut included_paths = Vec::new();
+    let mut included_fingerprints = Vec::new();
     let mut bytes_included = 0usize;
     let mut files_included = 0usize;
 
     for path in collector.files {
-        let metadata = match fs::metadata(&path) {
-            Ok(metadata) => metadata,
+        let raw = match read_regular_file_bounded(&path, MAX_FILE_BYTES) {
+            Ok(raw) => raw,
             Err(_) => {
                 collector.truncated = true;
                 continue;
             }
         };
-        if metadata.len() > MAX_FILE_BYTES {
-            collector.truncated = true;
-            continue;
-        }
-
-        let file = match File::open(&path) {
-            Ok(file) => file,
-            Err(_) => {
-                collector.truncated = true;
-                continue;
-            }
-        };
-        let mut raw = Vec::with_capacity(metadata.len() as usize);
-        file.take(MAX_FILE_BYTES + 1)
-            .read_to_end(&mut raw)
-            .with_context(|| format!("cannot read project file {}", path.display()))?;
         if raw.contains(&0) {
             continue;
         }
+        let raw_fingerprint = sha256_digest(&raw);
         let source = match String::from_utf8(raw) {
             Ok(source) => source,
             Err(_) => continue,
         };
+        // Treat repository contents as untrusted input and redact credentials
+        // before any source text is passed to the local model.
+        let source = redact_secrets(&source);
         let relative = path
             .strip_prefix(&canonical_root)
             .unwrap_or(&path)
@@ -208,6 +230,9 @@ pub(crate) fn collect_project_snapshot(
 
         content.push_str(&separator);
         content.push_str(&excerpt);
+        let relative_path = PathBuf::from(relative);
+        included_paths.push(relative_path.clone());
+        included_fingerprints.push((relative_path, raw_fingerprint));
         bytes_included = bytes_included.saturating_add(separator_len + excerpt.len());
         files_included += 1;
 
@@ -220,6 +245,8 @@ pub(crate) fn collect_project_snapshot(
     Ok(ProjectSnapshot {
         root: canonical_root,
         files_included,
+        included_paths,
+        included_fingerprints,
         bytes_included,
         truncated: collector.truncated,
         content,
@@ -293,6 +320,17 @@ mod tests {
     }
 
     #[test]
+    fn directory_reader_rejects_more_entries_than_its_bound() {
+        let root = temp_root();
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.rs"), "a").unwrap();
+        fs::write(root.join("b.rs"), "b").unwrap();
+        assert!(read_bounded_directory_entries(&root, 1).is_err());
+        assert_eq!(read_bounded_directory_entries(&root, 2).unwrap().len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn snapshot_includes_source_and_skips_build_artifacts() {
         let root = temp_root();
         fs::create_dir_all(root.join("src")).expect("src should be created");
@@ -309,9 +347,80 @@ mod tests {
             collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
         assert!(snapshot.content.contains("Cargo.toml"));
         assert!(snapshot.content.contains("src/main.rs"));
+        assert!(
+            snapshot
+                .included_paths
+                .contains(&PathBuf::from("Cargo.toml"))
+        );
+        assert!(
+            snapshot
+                .included_paths
+                .contains(&PathBuf::from("src/main.rs"))
+        );
+        assert!(
+            snapshot
+                .included_fingerprints
+                .iter()
+                .any(|(path, _)| path == "src/main.rs")
+        );
+        assert!(
+            !snapshot
+                .included_paths
+                .contains(&PathBuf::from("target/ignored.rs"))
+        );
         assert!(!snapshot.content.contains("ignored.rs"));
         assert!(!snapshot.content.contains("Cargo.lock"));
         assert_eq!(snapshot.files_included, 2);
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn snapshot_skips_secret_files_and_redacts_credentials() {
+        let root = temp_root();
+        fs::create_dir_all(root.join("src")).expect("src should be created");
+        fs::write(
+            root.join("credentials.json"),
+            r#"{"client_secret":"file-secret-value"}"#,
+        )
+        .expect("credential file should be written");
+        fs::write(root.join("secrets.yaml"), "api_key: yaml-secret-value")
+            .expect("secret yaml should be written");
+        fs::write(
+            root.join(".npmrc"),
+            "//registry.example/:_authToken=npm-secret-value",
+        )
+        .expect("npm config should be written");
+        fs::write(
+            root.join("src/main.rs"),
+            "// api_key=source-secret-value\nfn main() {}\n",
+        )
+        .expect("source should be written");
+
+        let snapshot =
+            collect_project_snapshot(&root, 8 * 1024).expect("snapshot should be collected");
+        assert!(snapshot.content.contains("src/main.rs"));
+        assert!(snapshot.content.contains("fn main()"));
+        assert!(
+            !snapshot
+                .included_paths
+                .contains(&PathBuf::from("credentials.json"))
+        );
+        assert!(
+            !snapshot
+                .included_paths
+                .contains(&PathBuf::from("secrets.yaml"))
+        );
+        for secret in [
+            "credentials.json",
+            "secrets.yaml",
+            ".npmrc",
+            "file-secret-value",
+            "yaml-secret-value",
+            "npm-secret-value",
+            "source-secret-value",
+        ] {
+            assert!(!snapshot.content.contains(secret), "leaked {secret}");
+        }
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
