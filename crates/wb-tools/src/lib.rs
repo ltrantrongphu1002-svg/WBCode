@@ -169,7 +169,7 @@ impl Workspace {
         let permissions = current.map(|(_, permissions)| permissions);
         let temporary = self.stage_file(&target, edit.replacement.as_bytes(), permissions)?;
 
-        let result = match edit.expected {
+        let result = match &edit.expected {
             ExpectedFileState::Missing => {
                 // hard_link fails atomically if another process created target.
                 let result = fs::hard_link(&temporary, &target).with_context(|| {
@@ -444,7 +444,8 @@ impl Workspace {
                     Ok(())
                 }
                 Err(error) => {
-                    Err(error).with_context(|| format!("cannot replace {}", relative_path.display()))
+                    Err(error)
+                        .with_context(|| format!("cannot replace {}", relative_path.display()))
                 }
             }
         }
