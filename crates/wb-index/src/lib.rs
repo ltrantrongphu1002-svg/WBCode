@@ -374,9 +374,12 @@ pub mod api {
         assert!(index.symbols().iter().any(|symbol| {
             symbol.qualified_name == "api::Store::get" && symbol.kind == "trait method"
         }));
-        assert!(index.symbols().iter().any(|symbol| {
-            symbol.qualified_name == "api::User" && symbol.kind == "struct"
-        }));
+        assert!(
+            index
+                .symbols()
+                .iter()
+                .any(|symbol| { symbol.qualified_name == "api::User" && symbol.kind == "struct" })
+        );
     }
 
     #[test]
