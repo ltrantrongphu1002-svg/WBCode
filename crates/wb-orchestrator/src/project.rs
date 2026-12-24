@@ -6,12 +6,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use wb_index::RustIndex;
+use wb_tools::{FileSnapshot, is_protected_path};
 
 const MAX_FILES: usize = 80;
 const MAX_DISCOVERED_FILES: usize = 2_000;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_FILE_CHARS: usize = 12_000;
 const MAX_RUST_INDEX_BYTES: usize = 2 * 1024 * 1024;
+const MAX_EDIT_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DEPTH: usize = 10;
 
 const IGNORED_DIRS: &[&str] = &[
@@ -60,6 +62,7 @@ pub(crate) struct ProjectSnapshot {
     pub truncated: bool,
     pub content: String,
     pub rust_index: RustIndex,
+    pub file_snapshots: Vec<FileSnapshot>,
 }
 
 struct Collector {
@@ -87,6 +90,9 @@ impl Collector {
             }
 
             let path = entry.path();
+            if is_protected_path(&path) {
+                continue;
+            }
             let file_type = entry
                 .file_type()
                 .with_context(|| format!("cannot inspect {}", path.display()))?;
@@ -137,6 +143,8 @@ pub(crate) fn collect_project_snapshot(
     let mut files_included = 0usize;
     let mut rust_index = RustIndex::default();
     let mut rust_index_bytes = 0usize;
+    let mut edit_snapshot_bytes = 0usize;
+    let mut file_snapshots = Vec::new();
 
     for path in collector.files {
         let metadata = match fs::metadata(&path) {
@@ -217,6 +225,18 @@ pub(crate) fn collect_project_snapshot(
             break;
         }
 
+        if edit_snapshot_bytes.saturating_add(source.len()) <= MAX_EDIT_SNAPSHOT_BYTES {
+            file_snapshots.push(FileSnapshot {
+                path: PathBuf::from(&relative),
+                content: source.clone(),
+                size_bytes: source.len(),
+                visible_content: Some(excerpt.clone()),
+            });
+            edit_snapshot_bytes = edit_snapshot_bytes.saturating_add(source.len());
+        } else {
+            collector.truncated = true;
+        }
+
         content.push_str(&separator);
         content.push_str(&excerpt);
         bytes_included = bytes_included.saturating_add(separator_len + excerpt.len());
@@ -235,6 +255,7 @@ pub(crate) fn collect_project_snapshot(
         truncated: collector.truncated,
         content,
         rust_index,
+        file_snapshots,
     })
 }
 
@@ -325,6 +346,34 @@ mod tests {
         assert!(!snapshot.content.contains("Cargo.lock"));
         assert_eq!(snapshot.files_included, 2);
         fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn snapshot_excludes_secret_paths_and_keeps_exact_patch_sources() {
+        let root = temp_root();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("secrets")).unwrap();
+        fs::write(root.join("src/main.rs"), "pub fn safe() { 1 }\n").unwrap();
+        fs::write(root.join("credentials.json"), r#"{"token":"top-secret"}"#).unwrap();
+        fs::write(root.join("secrets/api.json"), r#"{"key":"private-secret"}"#).unwrap();
+        fs::write(root.join(".env.local"), "TOKEN=environment-secret").unwrap();
+
+        let snapshot = collect_project_snapshot(&root, 8 * 1024).unwrap();
+        assert!(!snapshot.content.contains("top-secret"));
+        assert!(!snapshot.content.contains("private-secret"));
+        assert!(!snapshot.content.contains("environment-secret"));
+        assert_eq!(snapshot.file_snapshots.len(), 1);
+        assert_eq!(snapshot.file_snapshots[0].path, PathBuf::from("src/main.rs"));
+        assert_eq!(
+            snapshot.file_snapshots[0].content,
+            "pub fn safe() { 1 }\n"
+        );
+        assert!(snapshot.file_snapshots[0]
+            .visible_content
+            .as_deref()
+            .unwrap()
+            .contains("pub fn safe()"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

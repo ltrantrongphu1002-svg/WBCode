@@ -30,7 +30,7 @@ The foundation and local inference slice provide a Cargo workspace, validated co
 - `wb config init|show` manages the starter configuration.
 - One CPU-only GGUF runtime based on llama.cpp, with token streaming and generation metrics.
 - A cooperative memory preflight using model dimensions, an estimated F16 KV cache, available RAM and process RSS sampling.
-- `wb-tools` provides bounded UTF-8 workspace reads, non-mutating edit previews, and explicit create/replace operations guarded by exact previous content.
+- `wb-tools` provides bounded UTF-8 workspace reads, non-mutating edit previews, exact-state-guarded create/replace/patch operations, and hard path blocks for environment secrets, credential stores, and private keys.
 - `wb-index` parses bounded Rust source files into a deterministic AST symbol index with qualified names and line spans; the coding team and edit planner receive compact navigation hints.
 - GitHub Actions checks formatting, Clippy, tests, CLI smoke tests, RustSec advisories, and the single-model architecture rule.
 
@@ -94,7 +94,7 @@ cargo run --release -p wb-cli -- code \
   --edit-plan-max-tokens 2048
 ~~~
 
-Without `--edit`, the workflow stays read-only. With `--edit`, the same loaded model produces a bounded JSON plan; WB Code validates every path and exact previous file content, displays a preview, and writes only after the user types `APPLY`. Plans are limited to 12 files and 512 KiB of combined old/new content. Each file is revalidated at write time. Multi-file application is sequential rather than transactional, so a later conflict can leave earlier approved files already applied.
+Without `--edit`, the workflow stays read-only. With `--edit`, the same loaded model produces a bounded JSON plan. Existing-file changes use minimal literal patches anchored to source text visible in the prompt; WB Code applies those patches to the captured full file state, rejects missing or ambiguous anchors, re-checks the exact original content, displays the resulting preview, and writes only after the user types `APPLY`. New files still use complete content. Plans are limited to 12 files, 32 patches per file, and 512 KiB of combined patch/content bytes. Exact source snapshots are capped at 8 MiB per project scan. Each file is revalidated at write time. Multi-file application is sequential rather than transactional, so a later conflict can leave earlier approved files already applied.
 
 The five roles are Architect/Planner, Codebase Analyst, Implementer, Adversarial Reviewer, and Test/Verification Lead. All roles execute sequentially through one mutable reference to the same loaded model. Each role receives a bounded handoff from previous roles and the same deterministic, read-only source snapshot. The source scan skips build/dependency directories, follows no symlinks, and caps context to a portion of the model's configured context window. The workflow prints per-role token and memory metrics. In this initial implementation, agents analyze and propose changes; they do not write or modify project files automatically.
 
@@ -195,7 +195,7 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 - The memory guard is cooperative and does not enforce a hard RSS ceiling. Auto mode reserves 1 GiB for the OS, but actual native allocations can still spike between RSS samples.
 - No model is bundled or downloaded automatically; users supply one licensed GGUF file.
 - No official cross-platform native inference build has been validated on Windows/macOS yet.
-- Model-generated edits are opt-in through `wb code --edit`; the CLI displays a bounded preview and requires the exact `APPLY` confirmation. Multi-file application is sequential and is not an all-or-nothing transaction.
+- Model-generated edits are opt-in through `wb code --edit`; patch anchors must be visible and unique, path-level secret protections are enforced by `wb-tools`, and the CLI requires the exact `APPLY` confirmation. Multi-file application is sequential and is not an all-or-nothing transaction.
 - Rust AST indexing currently covers Rust declarations only; other languages remain in the source snapshot without language-specific AST parsing.
 - Shell/process execution, incremental patch-based editing, automated test/diagnostic loops, MCP, browser integration, GUI, and TUI remain future implementation phases.
 - Linux CI is not a substitute for Windows/macOS build tests.

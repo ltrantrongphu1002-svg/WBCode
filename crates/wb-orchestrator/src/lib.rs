@@ -16,7 +16,7 @@ use wb_agent::{AgentTeam, MAX_CODE_AGENTS};
 pub use wb_index::RustIndex;
 use wb_llm::{GenerationOptions, GenerationStats, LocalModel};
 pub use wb_tools::{
-    EditOperation, EditPlan, EditPreview, ExpectedFileState, PreparedEdit, Workspace,
+    EditOperation, EditPlan, EditPreview, ExpectedFileState, FileSnapshot, PreparedEdit, Workspace,
 };
 
 /// Workflow limits for the local single-model coding team.
@@ -66,6 +66,8 @@ pub struct ProjectContext {
     pub content: String,
     /// Parsed Rust declarations and their source locations.
     pub rust_index: RustIndex,
+    /// Exact file states and visible excerpts used for safe patch conversion.
+    pub file_snapshots: Vec<FileSnapshot>,
 }
 
 /// Run the coding workflow using the same already-loaded model for every role.
@@ -180,13 +182,14 @@ SECURITY AND CHANGE RULES
 - Do not execute commands, claim that files were changed, or emit explanations outside JSON.
 - Return one JSON object only. Do not wrap it in Markdown or add text before or after it.
 - The JSON schema is exactly:
-  {{"version":1,"summary":"short Vietnamese summary","edits":[{{"path":"relative/path","operation":"replace","expected":"exact complete old UTF-8 file content","content":"complete new UTF-8 file content"}}]}}
+  {{"version":1,"summary":"short Vietnamese summary","edits":[{{"path":"src/file.rs","operation":"patch","patches":[{{"match_text":"exact unique source fragment","replacement":"updated fragment"}}]}}]}}
 - For a new file, use operation "create", omit "expected", and provide the complete "content".
-- For an existing file, use operation "replace" and copy the exact complete existing file into "expected". Do not produce partial patches.
+- For an existing file, prefer operation "patch": omit "expected" and "content", and provide 1-32 minimal {{ "match_text", "replacement" }} patches. Each match_text must appear verbatim in that file's visible source excerpt and exactly once in the complete file. Do not echo the full file.
+- Use operation "replace" only when a complete old-file snapshot is visible and a full-file rewrite is genuinely necessary; provide the exact "expected" and complete "content".
 - Use only relative paths with forward slashes. Do not write to .git, build/dependency directories, secrets, environment files, binaries, or files outside the project.
 - Parent directories for new files must already exist.
-- Never propose more than 12 files; the combined old/new UTF-8 content must remain under 512 KiB.
-- If an existing file is truncated, omitted, or not fully visible in the snapshot, do not replace it. If the safe edit cannot be grounded in complete source, return an empty edits array.
+- Never propose more than 12 files; patch fragments or complete content together must remain under 512 KiB.
+- If an edit cannot be grounded in a visible source excerpt or a captured complete file state, return an empty edits array.
 - If there is no justified file change, return an empty edits array.
 - Keep each file's full content valid for its file type. Preserve unrelated code and existing conventions.
 - The workspace will re-check every path and exact old content, display a preview, and require the user to approve before writing.
@@ -259,6 +262,7 @@ impl From<ProjectSnapshot> for ProjectContext {
             truncated: snapshot.truncated,
             content: snapshot.content,
             rust_index: snapshot.rust_index,
+            file_snapshots: snapshot.file_snapshots,
         }
     }
 }

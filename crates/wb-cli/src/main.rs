@@ -14,7 +14,7 @@ use tracing_subscriber::EnvFilter;
 use wb_core::config::{AppConfig, LoadedConfig, ResourceProfile, load_config};
 use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
 use wb_orchestrator::{
-    AgentRole, CodeWorkflowOptions, ExpectedFileState, PreparedEdit, Workspace, propose_file_edits,
+    AgentRole, CodeWorkflowOptions, EditOperation, ExpectedFileState, PreparedEdit, Workspace, propose_file_edits,
     run_code_workflow,
 };
 
@@ -436,7 +436,7 @@ fn review_and_apply_edits(
 
     let workspace = Workspace::open(project)?;
     let prepared = workspace
-        .preview_plan(&proposal.plan)
+        .preview_plan(&proposal.plan, &snapshot.file_snapshots)
         .context("kế hoạch không hợp lệ; không file nào được ghi")?;
 
     println!("\nKẾ HOẠCH: {}", proposal.plan.summary);
@@ -477,7 +477,14 @@ fn review_and_apply_edits(
 fn print_prepared_diff(prepared: &PreparedEdit) {
     let path = prepared.edit.path.display();
     let (old, operation) = match &prepared.edit.expected {
-        ExpectedFileState::Exact(expected) => (expected.as_str(), "REPLACE"),
+        ExpectedFileState::Exact(expected) => (
+            expected.as_str(),
+            if prepared.preview.operation == EditOperation::Patch {
+                "PATCH"
+            } else {
+                "REPLACE"
+            },
+        ),
         ExpectedFileState::Missing => ("", "CREATE"),
     };
     println!(

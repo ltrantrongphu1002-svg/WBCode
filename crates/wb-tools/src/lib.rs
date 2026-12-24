@@ -17,6 +17,55 @@ use anyhow::{Context, Result, bail, ensure};
 
 /// Default maximum size accepted for a single UTF-8 text file.
 pub const DEFAULT_MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_PLAN_PATCHES_PER_FILE: usize = 32;
+const MAX_PATCH_TEXT_BYTES: usize = 16 * 1024;
+
+/// Returns true for paths that may contain credentials, private keys, or environment secrets.
+pub fn is_protected_path(path: &Path) -> bool {
+    path.components()
+        .filter_map(|component| match component {
+            Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .any(|component| {
+            let name = component.to_ascii_lowercase();
+            name == ".git"
+                || name == "secrets"
+                || name == "credentials"
+                || name == ".ssh"
+                || name == ".aws"
+                || name == ".azure"
+                || name == ".kube"
+                || name == ".gnupg"
+                || name == ".netrc"
+                || name == ".npmrc"
+                || name == ".pypirc"
+                || name == "id_rsa"
+                || name == "id_ed25519"
+                || name == "id_ecdsa"
+                || name == "id_dsa"
+                || name == "authorized_keys"
+                || name == "credentials.json"
+                || name == "secrets.json"
+                || name == "service-account.json"
+                || name == "service-account-key.json"
+                || name == ".env"
+                || name.starts_with(".env.")
+                || [
+                    ".pem",
+                    ".key",
+                    ".p12",
+                    ".pfx",
+                    ".jks",
+                    ".keystore",
+                    ".der",
+                    ".crt",
+                    ".cer",
+                ]
+                .iter()
+                .any(|suffix| name.ends_with(suffix))
+        })
+}
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 /// A canonical project root that constrains file operations.
@@ -44,6 +93,8 @@ pub struct FileEdit {
     pub expected: ExpectedFileState,
     /// Complete replacement content.
     pub replacement: String,
+    /// Origin of the approved operation, used for a truthful preview label.
+    pub operation: EditOperation,
 }
 
 impl FileEdit {
@@ -53,6 +104,7 @@ impl FileEdit {
             path: path.into(),
             expected: ExpectedFileState::Missing,
             replacement: contents.into(),
+            operation: EditOperation::Create,
         }
     }
 
@@ -66,6 +118,21 @@ impl FileEdit {
             path: path.into(),
             expected: ExpectedFileState::Exact(expected.into()),
             replacement: replacement.into(),
+            operation: EditOperation::Replace,
+        }
+    }
+
+    /// Plan a minimal text patch guarded by the complete previous file contents.
+    pub fn patch(
+        path: impl Into<PathBuf>,
+        expected: impl Into<String>,
+        replacement: impl Into<String>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            expected: ExpectedFileState::Exact(expected.into()),
+            replacement: replacement.into(),
+            operation: EditOperation::Patch,
         }
     }
 }
@@ -76,6 +143,8 @@ pub struct FileSnapshot {
     pub path: PathBuf,
     pub content: String,
     pub size_bytes: usize,
+    /// Source excerpt actually shown to the model; absent for direct workspace reads.
+    pub visible_content: Option<String>,
 }
 
 /// Non-mutating summary of a proposed edit.
@@ -94,6 +163,7 @@ pub struct EditPreview {
 pub enum EditOperation {
     Create,
     Replace,
+    Patch,
 }
 
 /// Result of applying a revalidated edit.
@@ -124,11 +194,23 @@ pub struct PlannedFileEdit {
     /// Workspace-relative path using forward slashes.
     pub path: String,
     pub operation: EditOperation,
-    /// Exact previous content for replacements; omitted for new files.
+    /// Exact previous content for full replacements; omitted for patches/creates.
     #[serde(default)]
     pub expected: Option<String>,
-    /// Complete replacement or new-file content.
-    pub content: String,
+    /// Complete replacement or new-file content; omitted for patches.
+    #[serde(default)]
+    pub content: Option<String>,
+    /// Minimal anchored changes for an existing file.
+    #[serde(default)]
+    pub patches: Vec<TextPatch>,
+}
+
+/// A literal, unique source fragment and its replacement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextPatch {
+    pub match_text: String,
+    pub replacement: String,
 }
 
 impl EditPlan {
@@ -142,11 +224,7 @@ impl EditPlan {
 
     /// Validate plan version, paths, uniqueness, and content budgets.
     pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.version == 1,
-            "unsupported edit plan version: {}",
-            self.version
-        );
+        ensure!(self.version == 1, "unsupported edit plan version: {}", self.version);
         ensure!(
             !self.summary.trim().is_empty() && self.summary.chars().count() <= 500,
             "edit plan summary must contain 1 to 500 characters"
@@ -162,11 +240,20 @@ impl EditPlan {
         for edit in &self.edits {
             ensure!(!edit.path.trim().is_empty(), "edit path cannot be empty");
             ensure!(
-                edit.path.len() <= 512 && !edit.path.contains('\\') && !edit.path.contains('\0'),
+                edit.path.len() <= 512
+                    && !edit.path.contains('\\')
+                    && !edit.path.contains('\0'),
                 "edit path must be a relative UTF-8 path using forward slashes"
             );
-            let normalized = Path::new(&edit.path)
-                .components()
+            let components = Path::new(&edit.path).components().collect::<Vec<_>>();
+            ensure!(
+                !components.is_empty()
+                    && components.iter().all(|part| matches!(part, Component::Normal(_))),
+                "edit path must not be absolute or contain traversal components: {}",
+                edit.path
+            );
+            let normalized = components
+                .iter()
                 .map(|component| component.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
@@ -176,45 +263,54 @@ impl EditPlan {
                 edit.path
             );
             ensure!(
-                !edit.content.as_bytes().contains(&0),
-                "binary/NUL content is not accepted: {}",
-                edit.path
-            );
-            ensure!(
-                edit.content.len() <= DEFAULT_MAX_FILE_BYTES,
-                "file content exceeds the per-file limit: {}",
+                !is_protected_path(Path::new(&edit.path)),
+                "edit plan targets a protected secret/credential path: {}",
                 edit.path
             );
 
-            match (&edit.operation, &edit.expected) {
-                (EditOperation::Create, None) => {}
-                (EditOperation::Create, Some(_)) => {
-                    bail!(
-                        "create operation must not include expected content: {}",
-                        edit.path
-                    );
+            match edit.operation {
+                EditOperation::Create => {
+                    ensure!(edit.expected.is_none(), "create must omit expected content: {}", edit.path);
+                    ensure!(edit.patches.is_empty(), "create must not contain patches: {}", edit.path);
+                    let content = edit.content.as_ref().context("create must include content")?;
+                    validate_plan_content(&edit.path, content)?;
+                    total_bytes = total_bytes.saturating_add(content.len());
                 }
-                (EditOperation::Replace, Some(expected)) => {
-                    ensure!(
-                        !expected.as_bytes().contains(&0),
-                        "expected content contains binary/NUL data: {}",
-                        edit.path
-                    );
-                    ensure!(
-                        expected.len() <= DEFAULT_MAX_FILE_BYTES,
-                        "expected content exceeds the per-file limit: {}",
-                        edit.path
-                    );
-                    total_bytes = total_bytes.saturating_add(expected.len());
+                EditOperation::Replace => {
+                    ensure!(edit.patches.is_empty(), "replace must not contain patches: {}", edit.path);
+                    let expected = edit.expected.as_ref().context("replace requires expected content")?;
+                    let content = edit.content.as_ref().context("replace requires new content")?;
+                    validate_plan_content(&edit.path, expected)?;
+                    validate_plan_content(&edit.path, content)?;
+                    total_bytes = total_bytes
+                        .saturating_add(expected.len())
+                        .saturating_add(content.len());
                 }
-                (EditOperation::Replace, None) => {
-                    bail!(
-                        "replace operation requires exact expected content: {}",
+                EditOperation::Patch => {
+                    ensure!(edit.expected.is_none(), "patch must omit model-copied expected content: {}", edit.path);
+                    ensure!(edit.content.is_none(), "patch must omit full replacement content: {}", edit.path);
+                    ensure!(
+                        !edit.patches.is_empty() && edit.patches.len() <= MAX_PLAN_PATCHES_PER_FILE,
+                        "patch operation must contain 1 to {} text patches: {}",
+                        MAX_PLAN_PATCHES_PER_FILE,
                         edit.path
                     );
+                    for patch in &edit.patches {
+                        ensure!(!patch.match_text.is_empty(), "patch anchor cannot be empty: {}", edit.path);
+                        ensure!(
+                            patch.match_text.len() <= MAX_PATCH_TEXT_BYTES
+                                && patch.replacement.len() <= MAX_PATCH_TEXT_BYTES,
+                            "patch fragments exceed the per-fragment size limit: {}",
+                            edit.path
+                        );
+                        validate_plan_content(&edit.path, &patch.match_text)?;
+                        validate_plan_content(&edit.path, &patch.replacement)?;
+                        total_bytes = total_bytes
+                            .saturating_add(patch.match_text.len())
+                            .saturating_add(patch.replacement.len());
+                    }
                 }
             }
-            total_bytes = total_bytes.saturating_add(edit.content.len());
             ensure!(
                 total_bytes <= MAX_PLAN_BYTES,
                 "edit plan exceeds the aggregate content limit of {} bytes",
@@ -224,23 +320,50 @@ impl EditPlan {
         Ok(())
     }
 
-    /// Convert the validated plan into guarded workspace operations.
-    pub fn to_file_edits(&self) -> Result<Vec<FileEdit>> {
+    /// Convert a validated plan into exact-state-guarded workspace operations.
+    ///
+    /// Patch anchors must be present in the exact excerpt shown to the model and
+    /// unique in the complete captured file. The original full content becomes
+    /// the write-time precondition without asking the model to echo the file.
+    pub fn to_file_edits(&self, file_snapshots: &[FileSnapshot]) -> Result<Vec<FileEdit>> {
         self.validate()?;
         self.edits
             .iter()
             .map(|edit| {
                 let path = PathBuf::from(&edit.path);
-                match (&edit.operation, &edit.expected) {
-                    (EditOperation::Create, None) => {
-                        Ok(FileEdit::create(path, edit.content.clone()))
+                match edit.operation {
+                    EditOperation::Create => {
+                        let content = edit.content.as_ref().context("create must include content")?;
+                        Ok(FileEdit::create(path, content.clone()))
                     }
-                    (EditOperation::Replace, Some(expected)) => Ok(FileEdit::replace(
-                        path,
-                        expected.clone(),
-                        edit.content.clone(),
-                    )),
-                    _ => bail!("invalid operation precondition for {}", edit.path),
+                    EditOperation::Replace => {
+                        let expected = edit.expected.as_ref().context("replace requires expected content")?;
+                        let content = edit.content.as_ref().context("replace requires new content")?;
+                        Ok(FileEdit::replace(path, expected.clone(), content.clone()))
+                    }
+                    EditOperation::Patch => {
+                        let snapshot = file_snapshots
+                            .iter()
+                            .find(|snapshot| snapshot.path == path)
+                            .with_context(|| format!("patch target is not in the captured workspace snapshot: {}", edit.path))?;
+                        let visible = snapshot.visible_content.as_deref()
+                            .context("patch target has no model-visible source excerpt")?;
+                        let mut replacement = snapshot.content.clone();
+                        for patch in &edit.patches {
+                            ensure!(
+                                visible.contains(&patch.match_text),
+                                "patch anchor is not present in the visible source excerpt: {}",
+                                edit.path
+                            );
+                            apply_unique_patch(&mut replacement, patch, &edit.path)?;
+                        }
+                        ensure!(
+                            replacement.len() <= DEFAULT_MAX_FILE_BYTES,
+                            "patched file exceeds the per-file limit: {}",
+                            edit.path
+                        );
+                        Ok(FileEdit::patch(path, snapshot.content.clone(), replacement))
+                    }
                 }
             })
             .collect()
@@ -252,6 +375,40 @@ impl EditPlan {
 pub struct PreparedEdit {
     pub edit: FileEdit,
     pub preview: EditPreview,
+}
+
+fn validate_plan_content(path: &str, content: &str) -> Result<()> {
+    ensure!(
+        !content.as_bytes().contains(&0),
+        "binary/NUL content is not accepted: {}",
+        path
+    );
+    ensure!(
+        content.len() <= DEFAULT_MAX_FILE_BYTES,
+        "file content exceeds the per-file limit of {} bytes: {}",
+        DEFAULT_MAX_FILE_BYTES,
+        path
+    );
+    Ok(())
+}
+
+fn apply_unique_patch(content: &mut String, patch: &TextPatch, path: &str) -> Result<()> {
+    let start = content
+        .find(&patch.match_text)
+        .with_context(|| format!("patch anchor was not found in {}", path))?;
+    let first_char_len = content[start..]
+        .chars()
+        .next()
+        .context("patch anchor unexpectedly points to the end of the file")?
+        .len_utf8();
+    let next_boundary = start + first_char_len;
+    ensure!(
+        !content[next_boundary..].contains(&patch.match_text),
+        "patch anchor is ambiguous (must occur exactly once): {}",
+        path
+    );
+    content.replace_range(start..start + patch.match_text.len(), &patch.replacement);
+    Ok(())
 }
 
 fn extract_json_object(response: &str) -> Result<&str> {
@@ -326,8 +483,12 @@ impl Workspace {
     }
 
     /// Validate every path and precondition before asking the user to approve.
-    pub fn preview_plan(&self, plan: &EditPlan) -> Result<Vec<PreparedEdit>> {
-        let edits = plan.to_file_edits()?;
+    pub fn preview_plan(
+        &self,
+        plan: &EditPlan,
+        file_snapshots: &[FileSnapshot],
+    ) -> Result<Vec<PreparedEdit>> {
+        let edits = plan.to_file_edits(file_snapshots)?;
         let mut prepared = Vec::with_capacity(edits.len());
         for edit in edits {
             let preview = self.preview_edit(&edit)?;
@@ -352,6 +513,7 @@ impl Workspace {
             path: path.to_path_buf(),
             size_bytes: content.len(),
             content,
+            visible_content: None,
         })
     }
 
@@ -416,7 +578,7 @@ impl Workspace {
         self.check_expected_state(edit, current.as_ref().map(|(text, _)| text.as_str()))?;
         let (operation, before_bytes, changed) = match current {
             Some((content, _)) => (
-                EditOperation::Replace,
+                edit.operation,
                 content.len(),
                 content != edit.replacement,
             ),
@@ -473,6 +635,10 @@ impl Workspace {
         ensure!(
             !relative_path.as_os_str().is_empty(),
             "workspace-relative path is empty"
+        );
+        ensure!(
+            !is_protected_path(relative_path),
+            "access to environment secrets, credentials, or private keys is blocked"
         );
         let components = relative_path.components().collect::<Vec<_>>();
         ensure!(!components.is_empty(), "workspace-relative path is empty");
@@ -826,7 +992,103 @@ mod tests {
         let fenced_response = format!("{fence}json\n{json}\n{fence}");
         let fenced = EditPlan::parse_response(&fenced_response).unwrap();
         assert_eq!(plain, fenced);
-        assert_eq!(plain.to_file_edits().unwrap().len(), 1);
+        assert_eq!(plain.to_file_edits(&[]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn applies_unique_patch_without_echoing_the_full_file_in_the_plan() {
+        let old = "pub fn value() -> u32 {\n    1\n}\n";
+        let new = "pub fn value() -> u32 {\n    2\n}\n";
+        let plan = EditPlan {
+            version: 1,
+            summary: "Change the return value".to_owned(),
+            edits: vec![PlannedFileEdit {
+                path: "src/lib.rs".to_owned(),
+                operation: EditOperation::Patch,
+                expected: None,
+                content: None,
+                patches: vec![TextPatch {
+                    match_text: "    1\n".to_owned(),
+                    replacement: "    2\n".to_owned(),
+                }],
+            }],
+        };
+        let snapshot = FileSnapshot {
+            path: PathBuf::from("src/lib.rs"),
+            content: old.to_owned(),
+            size_bytes: old.len(),
+            visible_content: Some(old.to_owned()),
+        };
+        let edits = plan.to_file_edits(&[snapshot]).unwrap();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].operation, EditOperation::Patch);
+        assert_eq!(edits[0].replacement, new);
+        assert_eq!(edits[0].expected, ExpectedFileState::Exact(old.to_owned()));
+    }
+
+    #[test]
+    fn rejects_patch_anchors_not_visible_or_not_unique() {
+        let old = "fn value() { 1 }\nfn other() { 1 }\n";
+        let plan = EditPlan {
+            version: 1,
+            summary: "Change one literal".to_owned(),
+            edits: vec![PlannedFileEdit {
+                path: "src/lib.rs".to_owned(),
+                operation: EditOperation::Patch,
+                expected: None,
+                content: None,
+                patches: vec![TextPatch {
+                    match_text: "1".to_owned(),
+                    replacement: "2".to_owned(),
+                }],
+            }],
+        };
+        let invisible = FileSnapshot {
+            path: PathBuf::from("src/lib.rs"),
+            content: old.to_owned(),
+            size_bytes: old.len(),
+            visible_content: Some("fn value() {}".to_owned()),
+        };
+        assert!(plan.to_file_edits(&[invisible]).is_err());
+
+        let ambiguous = FileSnapshot {
+            path: PathBuf::from("src/lib.rs"),
+            content: old.to_owned(),
+            size_bytes: old.len(),
+            visible_content: Some(old.to_owned()),
+        };
+        assert!(plan.to_file_edits(&[ambiguous]).is_err());
+    }
+
+    #[test]
+    fn blocks_environment_and_credential_files_from_workspace_tools() {
+        let (root, workspace) = workspace();
+        fs::write(root.join(".env.local"), "TOKEN=secret").unwrap();
+        fs::write(root.join("credentials.json"), r#"{"token":"secret"}"#).unwrap();
+        for protected in [
+            ".env.local",
+            "credentials.json",
+            "secrets/token.json",
+            ".ssh/id_ed25519",
+            "certs/client.pem",
+        ] {
+            assert!(workspace.read_text(protected).is_err(), "{protected}");
+            assert!(
+                workspace
+                    .preview_edit(&FileEdit::create(protected, "not allowed"))
+                    .is_err(),
+                "{protected}"
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn protected_path_detection_is_case_insensitive() {
+        assert!(is_protected_path(Path::new(".ENV.Production")));
+        assert!(is_protected_path(Path::new("Secrets/api.json")));
+        assert!(is_protected_path(Path::new("certs/CLIENT.PEM")));
+        assert!(!is_protected_path(Path::new("src/secret_parser.rs")));
     }
 
     #[test]
@@ -847,13 +1109,15 @@ mod tests {
                     path: "src//lib.rs".to_owned(),
                     operation: EditOperation::Create,
                     expected: None,
-                    content: "a".to_owned(),
+                    content: Some("a".to_owned()),
+                    patches: Vec::new(),
                 },
                 PlannedFileEdit {
                     path: "src/lib.rs".to_owned(),
                     operation: EditOperation::Create,
                     expected: None,
-                    content: "b".to_owned(),
+                    content: Some("b".to_owned()),
+                    patches: Vec::new(),
                 },
             ],
         };
@@ -866,13 +1130,15 @@ mod tests {
                     path: "src/lib.rs".to_owned(),
                     operation: EditOperation::Create,
                     expected: None,
-                    content: "a".to_owned(),
+                    content: Some("a".to_owned()),
+                    patches: Vec::new(),
                 },
                 PlannedFileEdit {
                     path: "src/lib.rs".to_owned(),
                     operation: EditOperation::Create,
                     expected: None,
-                    content: "b".to_owned(),
+                    content: Some("b".to_owned()),
+                    patches: Vec::new(),
                 },
             ],
         };
@@ -885,7 +1151,8 @@ mod tests {
                     path: format!("src/{index}.rs"),
                     operation: EditOperation::Create,
                     expected: None,
-                    content: "x".to_owned(),
+                    content: Some("x".to_owned()),
+                    patches: Vec::new(),
                 })
                 .collect(),
         };
@@ -904,17 +1171,19 @@ mod tests {
                     path: "src/lib.rs".to_owned(),
                     operation: EditOperation::Replace,
                     expected: Some("old\n".to_owned()),
-                    content: "new\n".to_owned(),
+                    content: Some("new\n".to_owned()),
+                    patches: Vec::new(),
                 },
                 PlannedFileEdit {
                     path: "src/new.rs".to_owned(),
                     operation: EditOperation::Create,
                     expected: None,
-                    content: "pub fn answer() -> u8 { 42 }\n".to_owned(),
+                    content: Some("pub fn answer() -> u8 { 42 }\n".to_owned()),
+                    patches: Vec::new(),
                 },
             ],
         };
-        let prepared = workspace.preview_plan(&plan).unwrap();
+        let prepared = workspace.preview_plan(&plan, &[]).unwrap();
         assert_eq!(prepared.len(), 2);
         assert!(!root.join("src/new.rs").exists());
         assert_eq!(
@@ -943,17 +1212,19 @@ mod tests {
                     path: "src/new.rs".to_owned(),
                     operation: EditOperation::Create,
                     expected: None,
-                    content: "safe".to_owned(),
+                    content: Some("safe".to_owned()),
+                    patches: Vec::new(),
                 },
                 PlannedFileEdit {
                     path: "../outside.rs".to_owned(),
                     operation: EditOperation::Create,
                     expected: None,
-                    content: "unsafe".to_owned(),
+                    content: Some("unsafe".to_owned()),
+                    patches: Vec::new(),
                 },
             ],
         };
-        assert!(workspace.preview_plan(&plan).is_err());
+        assert!(workspace.preview_plan(&plan, &[]).is_err());
         assert!(!root.join("src/new.rs").exists());
         fs::remove_dir_all(root).unwrap();
     }
