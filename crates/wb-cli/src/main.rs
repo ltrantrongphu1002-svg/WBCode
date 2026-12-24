@@ -14,8 +14,8 @@ use tracing_subscriber::EnvFilter;
 use wb_core::config::{AppConfig, LoadedConfig, ResourceProfile, load_config};
 use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
 use wb_orchestrator::{
-    AgentRole, CodeWorkflowOptions, EditOperation, ExpectedFileState, PreparedEdit, Workspace, propose_file_edits,
-    run_code_workflow,
+    AgentRole, CodeWorkflowOptions, EditOperation, ExpectedFileState, PreparedEdit, Workspace,
+    propose_file_edits, run_code_workflow,
 };
 
 const GIB: u64 = 1024 * 1024 * 1024;

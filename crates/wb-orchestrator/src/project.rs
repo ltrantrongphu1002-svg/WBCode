@@ -363,16 +363,18 @@ mod tests {
         assert!(!snapshot.content.contains("private-secret"));
         assert!(!snapshot.content.contains("environment-secret"));
         assert_eq!(snapshot.file_snapshots.len(), 1);
-        assert_eq!(snapshot.file_snapshots[0].path, PathBuf::from("src/main.rs"));
         assert_eq!(
-            snapshot.file_snapshots[0].content,
-            "pub fn safe() { 1 }\n"
+            snapshot.file_snapshots[0].path,
+            PathBuf::from("src/main.rs")
         );
-        assert!(snapshot.file_snapshots[0]
-            .visible_content
-            .as_deref()
-            .unwrap()
-            .contains("pub fn safe()"));
+        assert_eq!(snapshot.file_snapshots[0].content, "pub fn safe() { 1 }\n");
+        assert!(
+            snapshot.file_snapshots[0]
+                .visible_content
+                .as_deref()
+                .unwrap()
+                .contains("pub fn safe()")
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

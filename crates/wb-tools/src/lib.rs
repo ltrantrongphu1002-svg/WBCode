@@ -224,7 +224,11 @@ impl EditPlan {
 
     /// Validate plan version, paths, uniqueness, and content budgets.
     pub fn validate(&self) -> Result<()> {
-        ensure!(self.version == 1, "unsupported edit plan version: {}", self.version);
+        ensure!(
+            self.version == 1,
+            "unsupported edit plan version: {}",
+            self.version
+        );
         ensure!(
             !self.summary.trim().is_empty() && self.summary.chars().count() <= 500,
             "edit plan summary must contain 1 to 500 characters"
@@ -240,15 +244,15 @@ impl EditPlan {
         for edit in &self.edits {
             ensure!(!edit.path.trim().is_empty(), "edit path cannot be empty");
             ensure!(
-                edit.path.len() <= 512
-                    && !edit.path.contains('\\')
-                    && !edit.path.contains('\0'),
+                edit.path.len() <= 512 && !edit.path.contains('\\') && !edit.path.contains('\0'),
                 "edit path must be a relative UTF-8 path using forward slashes"
             );
             let components = Path::new(&edit.path).components().collect::<Vec<_>>();
             ensure!(
                 !components.is_empty()
-                    && components.iter().all(|part| matches!(part, Component::Normal(_))),
+                    && components
+                        .iter()
+                        .all(|part| matches!(part, Component::Normal(_))),
                 "edit path must not be absolute or contain traversal components: {}",
                 edit.path
             );
@@ -270,16 +274,37 @@ impl EditPlan {
 
             match edit.operation {
                 EditOperation::Create => {
-                    ensure!(edit.expected.is_none(), "create must omit expected content: {}", edit.path);
-                    ensure!(edit.patches.is_empty(), "create must not contain patches: {}", edit.path);
-                    let content = edit.content.as_ref().context("create must include content")?;
+                    ensure!(
+                        edit.expected.is_none(),
+                        "create must omit expected content: {}",
+                        edit.path
+                    );
+                    ensure!(
+                        edit.patches.is_empty(),
+                        "create must not contain patches: {}",
+                        edit.path
+                    );
+                    let content = edit
+                        .content
+                        .as_ref()
+                        .context("create must include content")?;
                     validate_plan_content(&edit.path, content)?;
                     total_bytes = total_bytes.saturating_add(content.len());
                 }
                 EditOperation::Replace => {
-                    ensure!(edit.patches.is_empty(), "replace must not contain patches: {}", edit.path);
-                    let expected = edit.expected.as_ref().context("replace requires expected content")?;
-                    let content = edit.content.as_ref().context("replace requires new content")?;
+                    ensure!(
+                        edit.patches.is_empty(),
+                        "replace must not contain patches: {}",
+                        edit.path
+                    );
+                    let expected = edit
+                        .expected
+                        .as_ref()
+                        .context("replace requires expected content")?;
+                    let content = edit
+                        .content
+                        .as_ref()
+                        .context("replace requires new content")?;
                     validate_plan_content(&edit.path, expected)?;
                     validate_plan_content(&edit.path, content)?;
                     total_bytes = total_bytes
@@ -287,8 +312,16 @@ impl EditPlan {
                         .saturating_add(content.len());
                 }
                 EditOperation::Patch => {
-                    ensure!(edit.expected.is_none(), "patch must omit model-copied expected content: {}", edit.path);
-                    ensure!(edit.content.is_none(), "patch must omit full replacement content: {}", edit.path);
+                    ensure!(
+                        edit.expected.is_none(),
+                        "patch must omit model-copied expected content: {}",
+                        edit.path
+                    );
+                    ensure!(
+                        edit.content.is_none(),
+                        "patch must omit full replacement content: {}",
+                        edit.path
+                    );
                     ensure!(
                         !edit.patches.is_empty() && edit.patches.len() <= MAX_PLAN_PATCHES_PER_FILE,
                         "patch operation must contain 1 to {} text patches: {}",
@@ -296,7 +329,11 @@ impl EditPlan {
                         edit.path
                     );
                     for patch in &edit.patches {
-                        ensure!(!patch.match_text.is_empty(), "patch anchor cannot be empty: {}", edit.path);
+                        ensure!(
+                            !patch.match_text.is_empty(),
+                            "patch anchor cannot be empty: {}",
+                            edit.path
+                        );
                         ensure!(
                             patch.match_text.len() <= MAX_PATCH_TEXT_BYTES
                                 && patch.replacement.len() <= MAX_PATCH_TEXT_BYTES,
@@ -333,20 +370,36 @@ impl EditPlan {
                 let path = PathBuf::from(&edit.path);
                 match edit.operation {
                     EditOperation::Create => {
-                        let content = edit.content.as_ref().context("create must include content")?;
+                        let content = edit
+                            .content
+                            .as_ref()
+                            .context("create must include content")?;
                         Ok(FileEdit::create(path, content.clone()))
                     }
                     EditOperation::Replace => {
-                        let expected = edit.expected.as_ref().context("replace requires expected content")?;
-                        let content = edit.content.as_ref().context("replace requires new content")?;
+                        let expected = edit
+                            .expected
+                            .as_ref()
+                            .context("replace requires expected content")?;
+                        let content = edit
+                            .content
+                            .as_ref()
+                            .context("replace requires new content")?;
                         Ok(FileEdit::replace(path, expected.clone(), content.clone()))
                     }
                     EditOperation::Patch => {
                         let snapshot = file_snapshots
                             .iter()
                             .find(|snapshot| snapshot.path == path)
-                            .with_context(|| format!("patch target is not in the captured workspace snapshot: {}", edit.path))?;
-                        let visible = snapshot.visible_content.as_deref()
+                            .with_context(|| {
+                                format!(
+                                    "patch target is not in the captured workspace snapshot: {}",
+                                    edit.path
+                                )
+                            })?;
+                        let visible = snapshot
+                            .visible_content
+                            .as_deref()
                             .context("patch target has no model-visible source excerpt")?;
                         let mut replacement = snapshot.content.clone();
                         for patch in &edit.patches {
@@ -577,11 +630,7 @@ impl Workspace {
         let current = self.read_current(target)?;
         self.check_expected_state(edit, current.as_ref().map(|(text, _)| text.as_str()))?;
         let (operation, before_bytes, changed) = match current {
-            Some((content, _)) => (
-                edit.operation,
-                content.len(),
-                content != edit.replacement,
-            ),
+            Some((content, _)) => (edit.operation, content.len(), content != edit.replacement),
             None => (EditOperation::Create, 0, true),
         };
         Ok(EditPreview {
