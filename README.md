@@ -1,6 +1,6 @@
 # WB Code
 
-**Author: WhiteBlack** · **License: MIT** · **Status: Phase 4 foundation — guarded workspace file tools**
+**Author: WhiteBlack** · **License: MIT** · **Status: Phase 5 foundation — Rust AST indexing and approved edits**
 
 WB Code is a private, local-first AI coding agent project written in Rust. It is designed for one local user and prioritizes using the available machine resources rather than enforcing a small shared-service quota. The inference architecture is deliberately **one model only**: one GGUF file, one loaded model instance, and one central inference runtime shared by every AI capability.
 
@@ -31,9 +31,10 @@ The foundation and local inference slice provide a Cargo workspace, validated co
 - One CPU-only GGUF runtime based on llama.cpp, with token streaming and generation metrics.
 - A cooperative memory preflight using model dimensions, an estimated F16 KV cache, available RAM and process RSS sampling.
 - `wb-tools` provides bounded UTF-8 workspace reads, non-mutating edit previews, and explicit create/replace operations guarded by exact previous content.
+- `wb-index` parses bounded Rust source files into a deterministic AST symbol index with qualified names and line spans; the coding team and edit planner receive compact navigation hints.
 - GitHub Actions checks formatting, Clippy, tests, CLI smoke tests, RustSec advisories, and the single-model architecture rule.
 
-`wb-agent` implements up to five sequential coding roles and `wb-orchestrator` supplies the shared read-only source snapshot. `wb-tools` now provides a guarded file API, but it is not yet wired to structured model proposals or the CLI approval flow. The remaining memory, search, index, MCP, browser, safety, TUI, and GUI crates remain separate capability work; none may load another model.
+`wb-agent` implements up to five sequential coding roles; `wb-orchestrator` supplies the shared read-only source snapshot and injects AST-derived Rust symbol locations into each role's context. The same loaded model also proposes structured edits, which `wb-tools` validates and previews before the CLI requests explicit approval. Rust indexing is bounded to 2 MiB of source input per scan; invalid Rust files are skipped and counted. The remaining memory, search, MCP, browser, safety, TUI, and GUI crates remain separate capability work; none may load another model.
 
 ## Requirements
 
@@ -161,7 +162,7 @@ The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds
 | `wb-memory` | Working/project/long-term memory; data store only, no embedding model |
 | `wb-tools` | Project-scoped UTF-8 reads, previews, and guarded create/replace; no shell execution |
 | `wb-search` | Search retrieval and source verification; no search/reranker model |
-| `wb-index` | AST, symbol, and local code index; no embedding model |
+| `wb-index` | Rust AST/symbol index and bounded local lookup; no embedding model |
 | `wb-mcp` | MCP client/server |
 | `wb-browser` | CDP and document reader |
 | `wb-safety` | Policy engine and permission checks |
@@ -169,6 +170,8 @@ The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds
 | `wb-cli` | `wb` command-line application |
 | `wb-tui` | Terminal interface |
 | `wb-gui` | Desktop interface |
+
+The AST index is a navigation aid, not a substitute for reading the referenced source; it does not resolve macros, generated code, conditional compilation, or cross-language symbols. Its file and symbol ordering is deterministic.
 
 Architectural decisions and dependency sources are recorded in [ADR 0001](docs/decisions/0001-phase-1-foundation.md), [ADR 0002](docs/decisions/0002-local-gguf-runtime.md), [ADR 0003](docs/decisions/0003-single-model-architecture.md), and [ADR 0004](docs/decisions/0004-safe-workspace-file-tools.md).
 
@@ -193,7 +196,8 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 - No model is bundled or downloaded automatically; users supply one licensed GGUF file.
 - No official cross-platform native inference build has been validated on Windows/macOS yet.
 - Model-generated edits are opt-in through `wb code --edit`; the CLI displays a bounded preview and requires the exact `APPLY` confirmation. Multi-file application is sequential and is not an all-or-nothing transaction.
-- Shell/process execution, index/RAG, MCP, browser integration, GUI, and TUI remain future implementation phases.
+- Rust AST indexing currently covers Rust declarations only; other languages remain in the source snapshot without language-specific AST parsing.
+- Shell/process execution, incremental patch-based editing, automated test/diagnostic loops, MCP, browser integration, GUI, and TUI remain future implementation phases.
 - Linux CI is not a substitute for Windows/macOS build tests.
 
 Do not interpret the memory estimate as a guarantee that every GGUF model will fit. Test the exact model, context size and target machine before relying on its resource profile. Context beyond the model's trained length requires suitable RoPE/scaling support and may reduce output quality.

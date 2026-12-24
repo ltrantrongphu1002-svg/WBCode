@@ -364,6 +364,12 @@ fn run_code_task(
     drop(output);
 
     eprintln!(
+        "Rust AST index: {} files | {} symbols | {} parse failures",
+        result.snapshot.rust_index.files_indexed(),
+        result.snapshot.rust_index.symbols().len(),
+        result.snapshot.rust_index.parse_failures()
+    );
+    eprintln!(
         "Project snapshot: {} files | {} KiB{}",
         result.snapshot.files_included,
         result.snapshot.bytes_included / 1024,

@@ -5,11 +5,13 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
+use wb_index::RustIndex;
 
 const MAX_FILES: usize = 80;
 const MAX_DISCOVERED_FILES: usize = 2_000;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_FILE_CHARS: usize = 12_000;
+const MAX_RUST_INDEX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DEPTH: usize = 10;
 
 const IGNORED_DIRS: &[&str] = &[
@@ -57,6 +59,7 @@ pub(crate) struct ProjectSnapshot {
     pub bytes_included: usize,
     pub truncated: bool,
     pub content: String,
+    pub rust_index: RustIndex,
 }
 
 struct Collector {
@@ -132,6 +135,8 @@ pub(crate) fn collect_project_snapshot(
     let mut content = String::new();
     let mut bytes_included = 0usize;
     let mut files_included = 0usize;
+    let mut rust_index = RustIndex::default();
+    let mut rust_index_bytes = 0usize;
 
     for path in collector.files {
         let metadata = match fs::metadata(&path) {
@@ -169,6 +174,12 @@ pub(crate) fn collect_project_snapshot(
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
+        if path.extension().and_then(|extension| extension.to_str()) == Some("rs")
+            && rust_index_bytes.saturating_add(source.len()) <= MAX_RUST_INDEX_BYTES
+        {
+            rust_index.index_file(relative.clone(), &source);
+            rust_index_bytes = rust_index_bytes.saturating_add(source.len());
+        }
         let remaining = max_total_bytes.saturating_sub(bytes_included);
         if remaining < 128 {
             collector.truncated = true;
@@ -223,6 +234,7 @@ pub(crate) fn collect_project_snapshot(
         bytes_included,
         truncated: collector.truncated,
         content,
+        rust_index,
     })
 }
 

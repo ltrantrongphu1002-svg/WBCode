@@ -16,3 +16,5 @@ anyhow.workspace = true
 wb-agent = { path = "../wb-agent" }
 wb-llm = { path = "../wb-llm" }
 wb-tools = { path = "../wb-tools" }
+
+wb-index = { path = "../wb-index" }
