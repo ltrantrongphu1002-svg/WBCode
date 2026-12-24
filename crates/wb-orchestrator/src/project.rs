@@ -122,6 +122,10 @@ pub(crate) fn collect_project_snapshot(
         .canonicalize()
         .with_context(|| format!("project path does not exist: {}", root.display()))?;
     ensure!(canonical_root.is_dir(), "project path is not a directory");
+    ensure!(
+        !is_protected_path(&canonical_root),
+        "project root is inside a protected secret/credential path"
+    );
 
     let mut collector = Collector {
         files: Vec::new(),
@@ -346,6 +350,35 @@ mod tests {
         assert!(!snapshot.content.contains("Cargo.lock"));
         assert_eq!(snapshot.files_included, 2);
         fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn snapshot_root_inside_protected_directory_is_rejected() {
+        let base = temp_root();
+        let root = base.join("credentials").join("project");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+        assert!(collect_project_snapshot(&root, 8 * 1024).is_err());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn snapshot_patch_excerpt_exactly_matches_final_context_budget() {
+        let root = temp_root();
+        fs::create_dir_all(root.join("src")).unwrap();
+        let source = format!("pub fn payload() {{ {:?} }}\n", "x".repeat(400));
+        fs::write(root.join("src/main.rs"), &source).unwrap();
+
+        let snapshot = collect_project_snapshot(&root, 180).unwrap();
+        assert_eq!(snapshot.file_snapshots.len(), 1);
+        let marker = "===== FILE: src/main.rs =====\n";
+        let shown = snapshot.content.split_once(marker).unwrap().1;
+        assert_eq!(
+            snapshot.file_snapshots[0].visible_content.as_deref(),
+            Some(shown)
+        );
+        assert_eq!(snapshot.bytes_included, snapshot.content.len());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

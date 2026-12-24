@@ -514,6 +514,10 @@ impl Workspace {
             )
         })?;
         ensure!(root.is_dir(), "workspace root is not a directory");
+        ensure!(
+            !is_protected_path(&root),
+            "workspace root is inside a protected secret/credential path"
+        );
         Ok(Self {
             root,
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
@@ -988,6 +992,15 @@ mod tests {
         let edit = FileEdit::replace("src/lib.rs", "same\n", "same\n");
         assert!(!workspace.apply_edit(&edit).unwrap().written);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_workspace_roots_inside_protected_secret_directories() {
+        let base = temp_root();
+        let protected_root = base.join("secrets").join("workspace");
+        fs::create_dir_all(&protected_root).unwrap();
+        assert!(Workspace::open(&protected_root).is_err());
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
