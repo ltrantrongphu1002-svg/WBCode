@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{ArgAction, Parser, Subcommand};
@@ -276,8 +276,7 @@ fn run() -> Result<()> {
                 agent_count: agents,
                 max_tokens_per_agent: agent_max_tokens,
             },
-            edit,
-            edit_plan_max_tokens,
+            edit.then_some(edit_plan_max_tokens),
             RuntimeOptions {
                 context_tokens,
                 threads,
@@ -310,15 +309,14 @@ fn run_code_task(
     project: PathBuf,
     task: String,
     workflow_options: CodeWorkflowOptions,
-    generate_edits: bool,
-    edit_plan_max_tokens: u32,
+    edit_plan_max_tokens: Option<u32>,
     runtime_options: RuntimeOptions,
     generation_options: GenerationOptions,
 ) -> Result<()> {
     workflow_options.validate()?;
-    if generate_edits {
+    if let Some(max_tokens) = edit_plan_max_tokens {
         anyhow::ensure!(
-            (128..=8_192).contains(&edit_plan_max_tokens),
+            (128..=8_192).contains(&max_tokens),
             "edit plan token cap must be between 128 and 8192"
         );
     }
@@ -363,6 +361,7 @@ fn run_code_task(
         },
     )?;
     writeln!(output)?;
+    drop(output);
 
     eprintln!(
         "Project snapshot: {} files | {} KiB{}",
@@ -390,14 +389,14 @@ fn run_code_task(
         result.agent_results.len()
     );
 
-    if generate_edits {
+    if let Some(max_tokens) = edit_plan_max_tokens {
         review_and_apply_edits(
             &mut model,
             &project,
             &task,
             &result.snapshot,
             &result.agent_results,
-            edit_plan_max_tokens,
+            max_tokens,
         )?;
     } else {
         eprintln!(
@@ -409,7 +408,7 @@ fn run_code_task(
 
 fn review_and_apply_edits(
     model: &mut LocalModel,
-    project: &PathBuf,
+    project: &Path,
     task: &str,
     snapshot: &wb_orchestrator::ProjectContext,
     agent_results: &[wb_orchestrator::AgentResult],
