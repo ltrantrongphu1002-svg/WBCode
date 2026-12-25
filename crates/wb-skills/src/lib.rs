@@ -236,7 +236,7 @@ pub fn parse_manifest(content: &str, folder: &str) -> Result<SkillMetadata> {
     for line in &mut lines {
         if line.trim() == "---" { closed = true; break; }
         if let Some(key) = &block {
-            if line.starts_with(' ') || line.starts_with('\\t') || line.trim().is_empty() {
+            if line.starts_with(' ') || line.starts_with(char::from(9)) || line.trim().is_empty() {
                 block_lines.push(line.trim());
                 continue;
             }
@@ -272,7 +272,8 @@ fn parse_yaml_scalar(value: &str) -> Result<String> {
     if value.starts_with('"') {
         return serde_json::from_str(value).context("chuỗi YAML double-quoted không hợp lệ");
     }
-    if value.starts_with('\\'') && value.ends_with('\\'') && value.len() >= 2 {
+    let quote = char::from(39);
+    if value.starts_with(quote) && value.ends_with(quote) && value.len() >= 2 {
         return Ok(value[1..value.len()-1].replace("''", "'"));
     }
     Ok(value.to_owned())
@@ -340,38 +341,77 @@ fn remove_tree(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     fn manifest(name: &str) -> String {
-        format!("---\\nname: {name}\\ndescription: A focused coding skill.\\nlicense: MIT\\n---\\n# Instructions\\nDo work safely.\\n")
+        [
+            "---".to_owned(),
+            format!("name: {name}"),
+            "description: A focused coding skill.".to_owned(),
+            "license: MIT".to_owned(),
+            "---".to_owned(),
+            "# Instructions".to_owned(),
+            "Do work safely.".to_owned(),
+        ].join("\n")
     }
+
     #[test]
     fn accepts_standard_manifest() {
         let parsed = parse_manifest(&manifest("rust-review"), "rust-review").unwrap();
         assert_eq!(parsed.name, "rust-review");
         assert_eq!(parsed.license.as_deref(), Some("MIT"));
     }
+
     #[test]
     fn accepts_block_and_quoted_descriptions() {
-        let value = "---\\nname: web-audit\\ndescription: >\\n  Review browser security\\n  and performance.\\n---\\n# Body\\n";
-        assert_eq!(parse_manifest(value, "web-audit").unwrap().description,
-            "Review browser security and performance.");
-        let quoted = "---\\nname: rust-review\\ndescription: \\"A: good skill\\"\\n---\\n# Body\\n";
-        assert_eq!(parse_manifest(quoted, "rust-review").unwrap().description, "A: good skill");
+        let value = [
+            "---",
+            "name: web-audit",
+            "description: >",
+            "  Review browser security",
+            "  and performance.",
+            "---",
+            "# Body",
+        ].join("\n");
+        assert_eq!(
+            parse_manifest(&value, "web-audit").unwrap().description,
+            "Review browser security and performance."
+        );
+
+        let quoted = [
+            "---",
+            "name: rust-review",
+            r#"description: "A: good skill""#,
+            "---",
+            "# Body",
+        ]
+        .join("\n");
+        assert_eq!(
+            parse_manifest(&quoted, "rust-review").unwrap().description,
+            "A: good skill"
+        );
     }
+
     #[test]
     fn rejects_mismatch_empty_body_and_invalid_name() {
         assert!(parse_manifest(&manifest("rust-review"), "other").is_err());
         assert!(parse_manifest(&manifest("Rust"), "Rust").is_err());
-        assert!(parse_manifest("---\\nname: x\\ndescription: y\\n---\\n", "x").is_err());
+        let empty_body = ["---", "name: x", "description: y", "---", ""].join("\n");
+        assert!(parse_manifest(&empty_body, "x").is_err());
     }
+
     #[test]
     fn rejects_traversal_and_hidden_paths() {
         assert!(validate_relative("../SKILL.md").is_err());
         assert!(validate_relative("refs/.secret").is_err());
         assert!(validate_relative("refs/guide.md").is_ok());
     }
+
     #[test]
     fn validates_explicit_github_tree_urls() {
-        assert!(GithubSource::parse("https://github.com/acme/tools/tree/main/skills/rust-review").is_ok());
+        assert!(
+            GithubSource::parse("https://github.com/acme/tools/tree/main/skills/rust-review")
+                .is_ok()
+        );
         assert!(GithubSource::parse("http://github.com/acme/tools/tree/main/skill").is_err());
         assert!(GithubSource::parse("https://example.com/skill").is_err());
         assert!(GithubSource::parse("https://github.com/acme/tools/tree/main/skill?q=1").is_err());
