@@ -8,7 +8,6 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
@@ -365,8 +364,12 @@ async fn load_model(
     memory_budget_mib: u64,
     state: State<'_, StudioState>,
 ) -> Result<ModelInfoView, String> {
-    ensure!(!path.trim().is_empty(), "model file path is required");
-    ensure!(path.len() <= 4_096, "model path is too long");
+    if path.trim().is_empty() {
+        return Err("model file path is required".to_owned());
+    }
+    if path.len() > 4_096 {
+        return Err("model path is too long".to_owned());
+    }
     let memory_budget_bytes = memory_budget_mib
         .checked_mul(1024 * 1024)
         .ok_or_else(|| "memory budget is too large".to_owned())?;
@@ -400,20 +403,21 @@ async fn chat(
     state: State<'_, StudioState>,
     app: AppHandle,
 ) -> Result<ChatSummary, String> {
-    ensure!(!prompt.trim().is_empty(), "message must not be empty");
-    ensure!(prompt.chars().count() <= 12_000, "message is too long");
-    ensure!(
-        !request_id.is_empty() && request_id.len() <= 128,
-        "invalid request id"
-    );
-    ensure!(
-        (32..=8_192).contains(&max_tokens),
-        "max tokens must be between 32 and 8192"
-    );
-    ensure!(
-        temperature.is_finite() && (0.0..=2.0).contains(&temperature),
-        "temperature must be between 0 and 2"
-    );
+    if prompt.trim().is_empty() {
+        return Err("message must not be empty".to_owned());
+    }
+    if prompt.chars().count() > 12_000 {
+        return Err("message is too long".to_owned());
+    }
+    if request_id.is_empty() || request_id.len() > 128 {
+        return Err("invalid request id".to_owned());
+    }
+    if !(32..=8_192).contains(&max_tokens) {
+        return Err("max tokens must be between 32 and 8192".to_owned());
+    }
+    if !temperature.is_finite() || !(0.0..=2.0).contains(&temperature) {
+        return Err("temperature must be between 0 and 2".to_owned());
+    }
     let project = current_project(&state)?;
     let sender = state.model_sender()?;
     let (reply, receiver) = mpsc::channel();
