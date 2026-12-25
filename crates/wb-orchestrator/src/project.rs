@@ -257,8 +257,7 @@ pub(crate) fn collect_project_snapshot(
     }
 
     let skill_budget = (max_total_bytes / 4).clamp(512, MAX_SKILL_CONTEXT_BYTES);
-    let (skill_context, skills_loaded) =
-        collect_skill_context(&canonical_root, skill_budget)?;
+    let (skill_context, skills_loaded) = collect_skill_context(&canonical_root, skill_budget)?;
 
     Ok(ProjectSnapshot {
         root: canonical_root,
