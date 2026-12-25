@@ -74,6 +74,18 @@ pub struct ProjectContext {
     pub skills_loaded: usize,
 }
 
+/// Build one bounded, read-only project context for chat or coding tasks.
+pub fn collect_project_context(
+    project_root: impl AsRef<Path>,
+    max_context_bytes: usize,
+) -> Result<ProjectContext> {
+    ensure!(
+        (1_024..=64 * 1_024).contains(&max_context_bytes),
+        "project context budget must be between 1 KiB and 64 KiB"
+    );
+    Ok(collect_snapshot(project_root.as_ref(), max_context_bytes)?.into())
+}
+
 /// Run the coding workflow using the same already-loaded model for every role.
 ///
 /// AI calls are sequential by design: all roles receive the same mutable model
