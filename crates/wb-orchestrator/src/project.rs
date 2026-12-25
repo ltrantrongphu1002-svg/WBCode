@@ -291,7 +291,7 @@ fn collect_skill_context(root: &Path, max_bytes: usize) -> Result<(String, usize
             "\n\n--- SKILL: {} ---\nDescription: {}\n",
             skill.name, skill.description
         );
-        let remaining = MAX_SKILL_CONTEXT_BYTES
+        let remaining = max_bytes
             .saturating_sub(context.len())
             .saturating_sub(header.len());
         if remaining < 256 {

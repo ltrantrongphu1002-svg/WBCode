@@ -6,7 +6,8 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{atomic::{AtomicU64, Ordering}},
+    time::Duration,
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -295,7 +296,13 @@ impl GithubSource {
 }
 
 fn http_text(url: &str, limit: usize) -> Result<String> {
-    let mut response = ureq::get(url)
+    let config = ureq::Agent::config_builder()
+        .https_only(true)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build();
+    let agent = ureq::Agent::new_with_config(config);
+    let mut response = agent
+        .get(url)
         .header("User-Agent", "WBCode-Skills/0.1")
         .header("Accept", "application/vnd.github+json")
         .call()
@@ -332,7 +339,11 @@ pub fn parse_manifest(content: &str, folder: &str) -> Result<SkillMetadata> {
                 block_lines.push(line.trim());
                 continue;
             }
-            fields.insert(key.clone(), block_lines.join(" ").trim().to_owned());
+            insert_frontmatter_field(
+                &mut fields,
+                key.clone(),
+                block_lines.join(" ").trim().to_owned(),
+            )?;
             block = None;
             block_lines.clear();
         }
@@ -351,11 +362,11 @@ pub fn parse_manifest(content: &str, folder: &str) -> Result<SkillMetadata> {
         if value == ">" || value == "|" {
             block = Some(key.to_owned());
         } else {
-            fields.insert(key.to_owned(), parse_yaml_scalar(value)?);
+            insert_frontmatter_field(&mut fields, key.to_owned(), parse_yaml_scalar(value)?)?;
         }
     }
     if let Some(key) = block {
-        fields.insert(key, block_lines.join(" ").trim().to_owned());
+        insert_frontmatter_field(&mut fields, key, block_lines.join(" ").trim().to_owned())?;
     }
     ensure!(closed, "YAML frontmatter thiếu dấu đóng ---");
     ensure!(
@@ -382,6 +393,19 @@ pub fn parse_manifest(content: &str, folder: &str) -> Result<SkillMetadata> {
         license: fields.remove("license"),
         compatibility: fields.remove("compatibility"),
     })
+}
+
+fn insert_frontmatter_field(
+    fields: &mut std::collections::BTreeMap<String, String>,
+    key: String,
+    value: String,
+) -> Result<()> {
+    ensure!(
+        !fields.contains_key(&key),
+        "duplicate YAML frontmatter field: {key}"
+    );
+    fields.insert(key, value);
+    Ok(())
 }
 
 fn parse_yaml_scalar(value: &str) -> Result<String> {
@@ -547,6 +571,20 @@ mod tests {
             parse_manifest(&quoted, "rust-review").unwrap().description,
             "A: good skill"
         );
+    }
+
+    #[test]
+    fn rejects_duplicate_frontmatter_fields() {
+        let duplicate = [
+            "---",
+            "name: rust-review",
+            "name: other",
+            "description: A valid skill.",
+            "---",
+            "# Body",
+        ]
+        .join("\n");
+        assert!(parse_manifest(&duplicate, "rust-review").is_err());
     }
 
     #[test]
