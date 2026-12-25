@@ -8,5 +8,28 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[lib]
+name = "wb_gui"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "wb-studio"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[features]
+default = []
+desktop = ["dep:tauri"]
+
 [lints]
 workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+tauri = { version = "=2.13.1", default-features = false, features = ["wry"], optional = true }
+wb-skills = { path = "../wb-skills" }
+wb-tools = { path = "../wb-tools" }
+
+[build-dependencies]
+tauri-build = "=2.8.1"
