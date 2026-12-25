@@ -281,7 +281,11 @@ fn collect_skill_context(root: &Path) -> Result<(String, usize)> {
     let mut context = String::new();
     let mut loaded = 0usize;
 
-    for skill in summaries.into_iter().filter(|item| item.valid).take(MAX_SKILLS_PER_PROJECT) {
+    for skill in summaries
+        .into_iter()
+        .filter(|item| item.valid)
+        .take(MAX_SKILLS_PER_PROJECT)
+    {
         let remaining = MAX_SKILL_CONTEXT_BYTES.saturating_sub(context.len());
         if remaining < 256 {
             break;
