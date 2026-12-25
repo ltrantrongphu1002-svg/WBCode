@@ -494,11 +494,14 @@ fn safe_join(root: &Path, relative: &str) -> Result<PathBuf> {
 
 fn reject_symlink_if_present(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
-        Ok(info) => ensure!(
-            !info.file_type().is_symlink(),
-            "{} không được là symlink",
-            path.display()
-        ),
+        Ok(info) => {
+            ensure!(
+                !info.file_type().is_symlink(),
+                "{} không được là symlink",
+                path.display()
+            );
+            Ok(())
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.into()),
     }
