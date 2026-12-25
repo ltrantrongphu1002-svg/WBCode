@@ -52,7 +52,8 @@ async function loadLocalModel(){
  const path=$("modelPath").value.trim();
  if(!path){toast("Enter the full path to a GGUF model.",true);return;}
  const button=$("loadModelBtn");button.disabled=true;button.textContent="Loading model…";
- $("modelInfo").textContent="Loading one local GGUF model on CPU. Memory preflight is active…";
+ state.model=null;updateChatControls();
+ $("modelInfo").textContent="Unloading any previous model, then loading one GGUF on CPU. Memory preflight is active…";
  status("Loading local model…");
  try{
   const info=await invoke("load_model",{
@@ -66,6 +67,7 @@ async function loadLocalModel(){
   $("modelPath").value=info.path;
   updateChatControls();status("Local model ready");toast("Loaded one local model");
  }catch(error){
+  state.model=null;updateChatControls();
   $("modelInfo").textContent=String(error);status("Model load failed");toast(String(error),true);
  }finally{button.disabled=false;button.textContent=state.model?"Reload local model":"Load local model · CPU";}
 }

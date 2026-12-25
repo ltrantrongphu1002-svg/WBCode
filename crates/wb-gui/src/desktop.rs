@@ -171,6 +171,8 @@ fn model_worker(receiver: Receiver<ModelCommand>) {
                 memory_budget_bytes,
                 reply,
             } => {
+                // Drop the previous instance before loading the next one: never overlap GGUF models.
+                model = None;
                 let loaded = LocalModel::load(
                     &path,
                     RuntimeOptions {
