@@ -286,21 +286,22 @@ fn collect_skill_context(root: &Path) -> Result<(String, usize)> {
         .filter(|item| item.valid)
         .take(MAX_SKILLS_PER_PROJECT)
     {
-        let remaining = MAX_SKILL_CONTEXT_BYTES.saturating_sub(context.len());
+        let header = format!(
+            "\n\n--- SKILL: {} ---\nDescription: {}\n",
+            skill.name, skill.description
+        );
+        let remaining = MAX_SKILL_CONTEXT_BYTES
+            .saturating_sub(context.len())
+            .saturating_sub(header.len());
         if remaining < 256 {
             break;
         }
         let body = store.read(&skill.name)?;
-        let limit = remaining.min(MAX_SKILL_BYTES);
-        let excerpt = take_utf8_bytes(&body, limit);
+        let excerpt = take_utf8_bytes(&body, remaining.min(MAX_SKILL_BYTES));
         if excerpt.is_empty() {
             continue;
         }
-        context.push_str("\n\n--- SKILL: ");
-        context.push_str(&skill.name);
-        context.push_str(" ---\nDescription: ");
-        context.push_str(&skill.description);
-        context.push_str("\n");
+        context.push_str(&header);
         context.push_str(&excerpt);
         if excerpt.len() < body.len() {
             context.push_str("\n[SKILL INSTRUCTIONS TRUNCATED]");
@@ -398,6 +399,43 @@ mod tests {
         assert!(!snapshot.content.contains("Cargo.lock"));
         assert_eq!(snapshot.files_included, 2);
         fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn snapshot_loads_only_bounded_valid_project_skills() {
+        let root = temp_root();
+        let skills_root = root.join(".wb").join("skills");
+        let skill_dir = skills_root.join("rust-review");
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::create_dir_all(skills_root.join("invalid-skill")).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            [
+                "---",
+                "name: rust-review",
+                "description: Review Rust code for correctness and idiomatic patterns.",
+                "---",
+                "# Review checklist",
+                "Check ownership, error handling, tests, and API compatibility.",
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        fs::write(
+            skills_root.join("invalid-skill").join("SKILL.md"),
+            "not a valid skill manifest",
+        )
+        .unwrap();
+        fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+
+        let snapshot = collect_project_snapshot(&root, 8 * 1024).unwrap();
+        assert_eq!(snapshot.skills_loaded, 1);
+        assert!(snapshot.skill_context.contains("Review Rust code"));
+        assert!(snapshot.skill_context.contains("ownership"));
+        assert!(!snapshot.content.contains("SKILL.md"));
+        assert!(!snapshot.content.contains("Review checklist"));
+        assert!(snapshot.skill_context.len() <= MAX_SKILL_CONTEXT_BYTES);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
