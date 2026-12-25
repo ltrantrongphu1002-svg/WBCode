@@ -13,6 +13,7 @@ use tracing::{debug, info, warn};
 use tracing_subscriber::EnvFilter;
 use wb_core::config::{AppConfig, LoadedConfig, ResourceProfile, load_config};
 use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
+use wb_skills::SkillStore;
 use wb_orchestrator::{
     AgentRole, CodeWorkflowOptions, EditOperation, ExpectedFileState, PreparedEdit, Workspace,
     propose_file_edits, run_code_workflow,
@@ -152,11 +153,28 @@ enum Commands {
         #[arg(long, default_value_t = 42)]
         seed: u32,
     },
+    /// Manage skills installed in the current project.
+    Skills {
+        #[command(subcommand)]
+        action: SkillAction,
+    },
     /// Read or create the WB Code configuration.
     Config {
         #[command(subcommand)]
         action: ConfigAction,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum SkillAction {
+    /// List skills discovered in .wb/skills.
+    List { #[arg(long, default_value = ".")] project: PathBuf },
+    /// Download a skill folder from GitHub. The folder must contain SKILL.md.
+    Install { source: String, #[arg(long, default_value = ".")] project: PathBuf },
+    /// Print the complete SKILL.md for one installed skill.
+    Show { name: String, #[arg(long, default_value = ".")] project: PathBuf },
+    /// Remove an installed skill.
+    Remove { name: String, #[arg(long, default_value = ".")] project: PathBuf },
 }
 
 #[derive(Debug, Subcommand)]
@@ -292,6 +310,7 @@ fn run() -> Result<()> {
                 seed,
             },
         ),
+        Commands::Skills { action } => run_skill_action(action),
         Commands::Config { action } => match action {
             ConfigAction::Show => show_config(&loaded),
             ConfigAction::Init { force } => {
@@ -301,6 +320,49 @@ fn run() -> Result<()> {
                 Ok(())
             }
         },
+    }
+}
+
+
+fn run_skill_action(action: SkillAction) -> Result<()> {
+    match action {
+        SkillAction::List { project } => {
+            let store = SkillStore::for_project(project)?;
+            let skills = store.list()?;
+            if skills.is_empty() {
+                println!("Chưa có skill nào trong {}", store.root().display());
+            }
+            for skill in skills {
+                println!(
+                    "{} [{}]\n  {}",
+                    skill.name,
+                    if skill.valid { "valid" } else { "invalid" },
+                    skill.description
+                );
+                if let Some(warning) = skill.warning {
+                    println!("  Warning: {warning}");
+                }
+            }
+            Ok(())
+        }
+        SkillAction::Install { source, project } => {
+            let store = SkillStore::for_project(project)?;
+            let metadata = store.install_github(&source)?;
+            println!("Đã cài skill '{}' vào {}", metadata.name, store.root().display());
+            println!("{}", metadata.description);
+            println!("Scripts và tài nguyên được lưu dưới dạng dữ liệu, không tự chạy.");
+            Ok(())
+        }
+        SkillAction::Show { name, project } => {
+            let store = SkillStore::for_project(project)?;
+            print!("{}", store.read(&name)?);
+            Ok(())
+        }
+        SkillAction::Remove { name, project } => {
+            SkillStore::for_project(project)?.remove(&name)?;
+            println!("Đã gỡ skill '{name}'.");
+            Ok(())
+        }
     }
 }
 

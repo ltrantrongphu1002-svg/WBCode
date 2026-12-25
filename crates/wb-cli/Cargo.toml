@@ -27,3 +27,4 @@ tracing-subscriber.workspace = true
 wb-core = { path = "../wb-core" }
 wb-llm = { path = "../wb-llm" }
 wb-orchestrator = { path = "../wb-orchestrator" }
+wb-skills = { path = "../wb-skills" }
