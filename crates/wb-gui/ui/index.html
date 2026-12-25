@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark">
+<title>WB Code</title><link rel="stylesheet" href="./studio.css">
+</head>
+<body>
+<div class="app-shell">
+<header class="titlebar">
+  <div class="brand"><span class="brand-mark">W</span><span>WB <b>Code</b></span></div>
+  <nav class="top-nav"><button class="nav-item active">File</button><button class="nav-item">Edit</button><button class="nav-item">Selection</button><button class="nav-item">View</button><button class="nav-item">Run</button><button class="nav-item">Terminal</button><button class="nav-item">Help</button></nav>
+  <div class="top-center"><span class="project-pill" id="projectLabel">No workspace open</span><span class="branch-pill">⌘ main</span></div>
+  <div class="title-actions"><button id="openProjectBtn" class="button button-quiet">Open project</button><button class="window-dot">−</button><button class="window-dot">□</button><button class="window-dot close">×</button></div>
+</header>
+<div class="workbench">
+  <aside class="activity-rail">
+    <button class="activity active" data-view="explorer" title="Explorer">▤</button>
+    <button class="activity" data-view="search" title="Search">⌕</button>
+    <button class="activity" data-view="skills" title="Agent Skills">✧</button>
+    <button class="activity" data-view="source" title="Source control">⑂</button>
+    <div class="rail-spacer"></div><button class="activity" title="Settings">⚙</button>
+  </aside>
+  <aside class="sidebar">
+    <div class="sidebar-heading"><span id="sidebarTitle">EXPLORER</span><span class="heading-actions"><button id="refreshBtn" title="Refresh">↻</button><button id="newFileBtn" title="New file">＋</button><button title="More">···</button></span></div>
+    <div id="sidebarContent" class="sidebar-content">
+      <div class="welcome-card"><div class="welcome-icon">⌘</div><h3>Start with a project</h3><p>Open a local codebase to browse and edit files safely.</p><button id="sidebarOpenBtn" class="button button-primary">Open folder</button></div>
+    </div>
+    <div class="sidebar-footer"><span class="muted">WB Studio · Local workspace</span><span class="dot-green"></span></div>
+  </aside>
+  <main class="main-area">
+    <div class="editor-tabs" id="tabs"><div class="empty-tab">WB Code <span class="muted">/</span> Start</div></div>
+    <div class="editor-toolbar"><div class="breadcrumbs" id="breadcrumbs">Welcome <span>/</span> Open a project</div><div class="editor-actions"><span class="saved-indicator" id="savedIndicator">● Ready</span><button id="saveBtn" class="button button-quiet" disabled>Save · Ctrl+S</button></div></div>
+    <section class="editor-view" id="editorView">
+      <div class="welcome-view"><div class="hero-mark">W</div><h1>Build with focus.</h1><p>A calm, local-first workspace for reading, editing and understanding code.</p>
+        <div class="welcome-actions"><button id="heroOpenBtn" class="button button-primary">Open project</button><button id="heroSkillsBtn" class="button button-secondary">Explore Skills</button></div>
+        <div class="shortcut-grid"><div><kbd>Ctrl</kbd> + <kbd>P</kbd><span>Quick file search</span></div><div><kbd>Ctrl</kbd> + <kbd>S</kbd><span>Save current file</span></div><div><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>E</kbd><span>Show Explorer</span></div></div>
+      </div>
+    </section>
+    <section class="bottom-panel" id="bottomPanel"><div class="panel-tabs"><button class="panel-tab active">PROBLEMS</button><button class="panel-tab">OUTPUT</button><button class="panel-tab">TERMINAL</button><span class="panel-spacer"></span><button id="toggleBottomBtn" title="Hide panel">⌄</button></div>
+      <div class="panel-body"><span class="muted">No diagnostics yet. Build and test integration is being added.</span><span class="panel-note">Process execution is not enabled in this preview.</span></div>
+    </section>
+  </main>
+  <aside class="assistant-panel">
+    <div class="assistant-heading"><div><span class="spark">✧</span><b>WB Assistant</b></div><span class="model-state">LOCAL · NOT LOADED</span></div>
+    <div class="assistant-content"><div class="assistant-intro"><div class="assistant-orb">W</div><h3>Code, with context.</h3><p>Open a project to give WB Code a safe, bounded view of your source.</p></div>
+      <div class="assistant-features"><div><span>⌁</span><div><b>Understand</b><small>Explore symbols and project structure.</small></div></div><div><span>✎</span><div><b>Make changes</b><small>Preview exact file edits before saving.</small></div></div><div><span>✧</span><div><b>Extend with Skills</b><small>Install reusable coding workflows.</small></div></div></div>
+      <div class="assistant-notice">The desktop shell is connected to workspace and Skills APIs. Local model loading and streaming chat are the next runtime integration step.</div>
+    </div>
+    <div class="assistant-composer"><textarea placeholder="Ask about your codebase…" disabled></textarea><div class="composer-footer"><span>One local model · No cloud inference</span><button disabled class="send-button">↑</button></div></div>
+  </aside>
+</div>
+<footer class="statusbar"><div><span class="status-dot"></span><span id="statusText">Ready</span><span class="status-sep">|</span><span id="statusRoot">No folder opened</span></div><div><span>UTF-8</span><span>Spaces: 4</span><span>WB Engine</span></div></footer>
+</div>
+<dialog id="openDialog" class="dialog"><form method="dialog" id="openForm"><div class="dialog-title"><b>Open local project</b><button class="dialog-close" value="cancel">×</button></div><p>Enter the full path to a folder on this computer.</p><input id="projectPath" autocomplete="off" placeholder="C:\Projects\my-app" required><div class="dialog-actions"><button class="button button-secondary" value="cancel">Cancel</button><button class="button button-primary" id="confirmOpenBtn" value="default">Open folder</button></div></form></dialog>
+<dialog id="newFileDialog" class="dialog"><form method="dialog" id="newFileForm"><div class="dialog-title"><b>Create file</b><button class="dialog-close" value="cancel">×</button></div><p>Path is relative to the currently opened project.</p><input id="newFilePath" placeholder="src/new_module.rs" required><div class="dialog-actions"><button class="button button-secondary" value="cancel">Cancel</button><button class="button button-primary" id="confirmNewFile" value="default">Create</button></div></form></dialog>
+<dialog id="quickOpenDialog" class="dialog"><form method="dialog" id="quickOpenForm"><div class="dialog-title"><b>Quick open</b><button class="dialog-close" value="cancel">×</button></div><input id="quickOpenInput" placeholder="Type a file name…" autocomplete="off"><div id="quickOpenResults" class="quick-results"></div></form></dialog>
+<div id="toast" class="toast" role="status"></div><script src="./studio.js"></script>
+</body></html>
