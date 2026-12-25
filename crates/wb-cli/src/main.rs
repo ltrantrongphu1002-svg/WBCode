@@ -459,6 +459,10 @@ fn run_code_task(
             ""
         }
     );
+    eprintln!(
+        "Agent Skills: {} project skills loaded into bounded context",
+        result.snapshot.skills_loaded
+    );
     for agent in &result.agent_results {
         eprintln!(
             "{}: {} tokens | {:.2} tokens/s | {:.2}s | peak RSS {:.2} GiB",

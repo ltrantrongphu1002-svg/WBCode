@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use wb_index::RustIndex;
+use wb_skills::SkillStore;
 use wb_tools::{FileSnapshot, is_protected_path};
 
 const MAX_FILES: usize = 80;
@@ -32,6 +33,7 @@ const IGNORED_DIRS: &[&str] = &[
     ".nuxt",
     ".cache",
     "coverage",
+    ".wb",
     "Pods",
     ".idea",
 ];
@@ -63,6 +65,8 @@ pub(crate) struct ProjectSnapshot {
     pub content: String,
     pub rust_index: RustIndex,
     pub file_snapshots: Vec<FileSnapshot>,
+    pub skill_context: String,
+    pub skills_loaded: usize,
 }
 
 struct Collector {
@@ -252,6 +256,8 @@ pub(crate) fn collect_project_snapshot(
         }
     }
 
+    let (skill_context, skills_loaded) = collect_skill_context(&canonical_root)?;
+
     Ok(ProjectSnapshot {
         root: canonical_root,
         files_included,
@@ -260,7 +266,45 @@ pub(crate) fn collect_project_snapshot(
         content,
         rust_index,
         file_snapshots,
+        skill_context,
+        skills_loaded,
     })
+}
+
+const MAX_SKILL_CONTEXT_BYTES: usize = 16 * 1024;
+const MAX_SKILLS_PER_PROJECT: usize = 6;
+const MAX_SKILL_BYTES: usize = 4 * 1024;
+
+fn collect_skill_context(root: &Path) -> Result<(String, usize)> {
+    let store = SkillStore::for_project(root)?;
+    let summaries = store.list()?;
+    let mut context = String::new();
+    let mut loaded = 0usize;
+
+    for skill in summaries.into_iter().filter(|item| item.valid).take(MAX_SKILLS_PER_PROJECT) {
+        let remaining = MAX_SKILL_CONTEXT_BYTES.saturating_sub(context.len());
+        if remaining < 256 {
+            break;
+        }
+        let body = store.read(&skill.name)?;
+        let limit = remaining.min(MAX_SKILL_BYTES);
+        let excerpt = take_utf8_bytes(&body, limit);
+        if excerpt.is_empty() {
+            continue;
+        }
+        context.push_str("\n\n--- SKILL: ");
+        context.push_str(&skill.name);
+        context.push_str(" ---\nDescription: ");
+        context.push_str(&skill.description);
+        context.push_str("\n");
+        context.push_str(&excerpt);
+        if excerpt.len() < body.len() {
+            context.push_str("\n[SKILL INSTRUCTIONS TRUNCATED]");
+        }
+        loaded += 1;
+    }
+
+    Ok((context, loaded))
 }
 
 fn take_utf8_bytes(value: &str, max_bytes: usize) -> String {
