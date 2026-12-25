@@ -256,7 +256,9 @@ pub(crate) fn collect_project_snapshot(
         }
     }
 
-    let (skill_context, skills_loaded) = collect_skill_context(&canonical_root)?;
+    let skill_budget = (max_total_bytes / 4).clamp(512, MAX_SKILL_CONTEXT_BYTES);
+    let (skill_context, skills_loaded) =
+        collect_skill_context(&canonical_root, skill_budget)?;
 
     Ok(ProjectSnapshot {
         root: canonical_root,
@@ -275,7 +277,7 @@ const MAX_SKILL_CONTEXT_BYTES: usize = 16 * 1024;
 const MAX_SKILLS_PER_PROJECT: usize = 6;
 const MAX_SKILL_BYTES: usize = 4 * 1024;
 
-fn collect_skill_context(root: &Path) -> Result<(String, usize)> {
+fn collect_skill_context(root: &Path, max_bytes: usize) -> Result<(String, usize)> {
     let store = SkillStore::for_project(root)?;
     let summaries = store.list()?;
     let mut context = String::new();
