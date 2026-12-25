@@ -6,7 +6,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
-    sync::{atomic::{AtomicU64, Ordering}},
+    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 

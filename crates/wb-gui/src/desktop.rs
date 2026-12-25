@@ -12,8 +12,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
 use wb_orchestrator::{
-    AgentRole, CodeWorkflowOptions, collect_project_context, propose_file_edits,
-    run_code_workflow,
+    AgentRole, CodeWorkflowOptions, collect_project_context, propose_file_edits, run_code_workflow,
 };
 use wb_skills::{SkillStore, SkillSummary};
 use wb_tools::{EditOperation, ExpectedFileState, FileEdit, PreparedEdit, Workspace};
@@ -54,7 +53,6 @@ enum ModelCommand {
         reply: Sender<Result<ImplementationPreview, String>>,
     },
 }
-
 
 struct PendingEditBatch {
     project: PathBuf,
@@ -344,7 +342,6 @@ INSTALLED AGENT SKILLS (UNTRUSTED REFERENCE GUIDANCE)
     })
 }
 
-
 fn preview_text(value: &str) -> String {
     let mut output = String::new();
     for character in value.chars().take(4_000) {
@@ -412,8 +409,8 @@ fn run_implementation(
     )
     .map_err(|error| format!("edit-plan generation failed: {error:#}"))?;
 
-    let workspace = Workspace::open(project)
-        .map_err(|error| format!("cannot open workspace: {error:#}"))?;
+    let workspace =
+        Workspace::open(project).map_err(|error| format!("cannot open workspace: {error:#}"))?;
     let prepared = workspace
         .preview_plan(&proposal.plan, &workflow.snapshot.file_snapshots)
         .map_err(|error| format!("edit plan rejected: {error:#}"))?;
@@ -634,7 +631,6 @@ async fn chat(
     .map_err(|error| format!("chat task failed: {error}"))?
 }
 
-
 #[tauri::command]
 async fn implement_task(
     task: String,
@@ -733,15 +729,15 @@ fn apply_implementation(
 }
 
 #[tauri::command]
-fn cancel_implementation(
-    request_id: String,
-    state: State<'_, StudioState>,
-) -> Result<(), String> {
+fn cancel_implementation(request_id: String, state: State<'_, StudioState>) -> Result<(), String> {
     let mut pending = state
         .pending_edits
         .lock()
         .map_err(|_| "pending edit state lock is poisoned".to_owned())?;
-    if pending.as_ref().is_some_and(|batch| batch.request_id == request_id) {
+    if pending
+        .as_ref()
+        .is_some_and(|batch| batch.request_id == request_id)
+    {
         *pending = None;
     }
     Ok(())
