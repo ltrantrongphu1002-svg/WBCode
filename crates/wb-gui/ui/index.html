@@ -60,7 +60,13 @@
     </div>
     <div class="assistant-composer">
       <textarea id="chatInput" placeholder="Ask about your codebase…" disabled></textarea>
-      <div class="composer-footer"><span id="chatHint">One local model · No cloud inference</span><div class="composer-controls"><input id="chatMaxTokens" type="number" min="32" max="8192" value="1024" title="Max output tokens"><button id="sendButton" disabled class="send-button">↑</button></div></div>
+      <div class="composer-footer"><span id="chatHint">One local model · No cloud inference</span></div>
+      <div class="composer-controls">
+        <select id="agentCount" title="Coding roles"><option value="1">1 role</option><option value="3" selected>3 roles</option><option value="5">5 roles</option></select>
+        <input id="chatMaxTokens" type="number" min="32" max="8192" value="1024" title="Chat output tokens">
+        <button id="implementButton" disabled class="button button-secondary">Implement</button>
+        <button id="sendButton" disabled class="send-button">↑</button>
+      </div>
     </div>
   </aside>
 </div>
@@ -69,5 +75,15 @@
 <dialog id="openDialog" class="dialog"><form method="dialog" id="openForm"><div class="dialog-title"><b>Open local project</b><button class="dialog-close" value="cancel">×</button></div><p>Enter the full path to a folder on this computer.</p><input id="projectPath" autocomplete="off" placeholder="C:\Projects\my-app" required><div class="dialog-actions"><button class="button button-secondary" value="cancel">Cancel</button><button class="button button-primary" id="confirmOpenBtn" value="default">Open folder</button></div></form></dialog>
 <dialog id="newFileDialog" class="dialog"><form method="dialog" id="newFileForm"><div class="dialog-title"><b>Create file</b><button class="dialog-close" value="cancel">×</button></div><p>Path is relative to the currently opened project.</p><input id="newFilePath" placeholder="src/new_module.rs" required><div class="dialog-actions"><button class="button button-secondary" value="cancel">Cancel</button><button class="button button-primary" id="confirmNewFile" value="default">Create</button></div></form></dialog>
 <dialog id="quickOpenDialog" class="dialog"><form method="dialog" id="quickOpenForm"><div class="dialog-title"><b>Quick open</b><button class="dialog-close" value="cancel">×</button></div><input id="quickOpenInput" placeholder="Type a file name…" autocomplete="off"><div id="quickOpenResults" class="quick-results"></div></form></dialog>
+<dialog id="editReviewDialog" class="dialog edit-review-dialog">
+  <div class="review-content">
+    <div class="dialog-title"><b>Review proposed changes</b><button id="closeReviewBtn" class="dialog-close" type="button">×</button></div>
+    <p id="reviewSummary"></p>
+    <div id="reviewRoles" class="review-roles"></div>
+    <div id="reviewFiles" class="review-files"></div>
+    <div class="review-warning">Applying changes writes files sequentially. Every file is re-checked against its original content. If a later file conflicts, earlier approved files may already have been written.</div>
+    <div class="dialog-actions"><button id="cancelImplementationBtn" class="button button-secondary" type="button">Cancel</button><button id="applyImplementationBtn" class="button button-primary" type="button">Apply changes</button></div>
+  </div>
+</dialog>
 <div id="toast" class="toast" role="status"></div><script src="./studio.js"></script>
 </body></html>

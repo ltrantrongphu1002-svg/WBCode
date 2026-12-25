@@ -40,6 +40,7 @@ function updateChatControls(){
  const ready=Boolean(state.project&&state.model);
  $("chatInput").disabled=!ready;
  $("sendButton").disabled=!ready;
+ $("implementButton").disabled=!ready;
  $("chatHint").textContent=state.model
   ? (state.project?"Local model ready · project context active":"Open a project to enable coding chat")
   : "One local GGUF model · No cloud inference";
@@ -68,6 +69,88 @@ async function loadLocalModel(){
   $("modelInfo").textContent=String(error);status("Model load failed");toast(String(error),true);
  }finally{button.disabled=false;button.textContent=state.model?"Reload local model":"Load local model · CPU";}
 }
+
+async function implementTask(){
+ if(!state.project||!state.model){toast("Open a project and load a local model first.",true);return;}
+ const task=$("chatInput").value.trim();if(!task)return;
+ const requestId=crypto.randomUUID();
+ const agentCount=Number($("agentCount").value)||3;
+ const configuredTokens=Math.max(64,Math.min(2048,Number($("chatMaxTokens").value)||512));
+ const agentTokens=Math.max(64,Math.min(2048,configuredTokens));
+ $("chatMessages").querySelector(".assistant-placeholder")?.remove();
+ addChatMessage("user","Implement: "+task);
+ const progress=document.createElement("div");progress.className="agent-progress";
+ const heading=document.createElement("b");heading.textContent="Coding workflow · queued on the single local model";progress.appendChild(heading);
+ const log=document.createElement("pre");log.textContent="Waiting for Architect / Analyst / Implementer / Reviewer / Verifier…";progress.appendChild(log);
+ $("chatMessages").appendChild(progress);
+ state.agentNodes={};state.currentRequest=requestId;state.currentAssistantNode=null;
+ $("chatInput").value="";$("sendButton").disabled=true;$("implementButton").disabled=true;
+ $("loadModelBtn").disabled=true;status("Coding workflow running…");
+ try{
+  const preview=await invoke("implement_task",{
+   task,requestId,agentCount,agentTokens,editTokens:2048
+  });
+  state.pendingPreview=preview.request_id;
+  heading.textContent="Preview ready · "+preview.files.length+" file(s)";
+  const roles=preview.roles.join(" → ");
+  log.textContent+=(log.textContent?"\n\n":"")+"Completed roles: "+roles;
+  if(!preview.files.length){
+   log.textContent+="\nThe model proposed no file changes. Review the workflow output above before refining the task.";
+   state.pendingPreview=null;toast("No safe file edits were proposed.");
+  }else{
+   showEditReview(preview);
+  }
+  status("Implementation preview ready");
+ }catch(error){
+  heading.textContent="Implementation failed";
+  log.textContent+="\n"+String(error);
+  status("Implementation failed");toast(String(error),true);
+ }finally{
+  $("sendButton").disabled=!Boolean(state.project&&state.model);
+  $("implementButton").disabled=!Boolean(state.project&&state.model);
+  $("loadModelBtn").disabled=false;
+  state.currentRequest=null;state.agentNodes={};
+ }
+}
+function showEditReview(preview){
+ $("reviewSummary").textContent=preview.summary||"WB Code proposed the following guarded edits.";
+ $("reviewRoles").textContent="Sequential single-model roles: "+preview.roles.join(" · ");
+ const container=$("reviewFiles");container.replaceChildren();
+ preview.files.forEach((file,index)=>{
+  const details=document.createElement("details");details.className="review-file";details.open=index===0;
+  const summary=document.createElement("summary");summary.textContent=file.path;
+  const kind=document.createElement("span");kind.textContent=file.operation.toUpperCase()+" · "+file.before_bytes+" → "+file.after_bytes+" bytes";summary.appendChild(kind);
+  const diff=document.createElement("div");diff.className="review-diff";
+  const before=document.createElement("section");const beforeTitle=document.createElement("h4");beforeTitle.textContent="BEFORE";const beforeText=document.createElement("pre");beforeText.textContent=file.before;before.append(beforeTitle,beforeText);
+  const after=document.createElement("section");const afterTitle=document.createElement("h4");afterTitle.textContent="AFTER";const afterText=document.createElement("pre");afterText.textContent=file.after;after.append(afterTitle,afterText);
+  diff.append(before,after);details.append(summary,diff);container.appendChild(details);
+ });
+ $("applyImplementationBtn").disabled=preview.files.length===0;
+ $("editReviewDialog").showModal();
+}
+async function applyImplementation(){
+ const requestId=state.pendingPreview;if(!requestId)return;
+ const button=$("applyImplementationBtn");button.disabled=true;button.textContent="Applying…";
+ try{
+  const files=await invoke("apply_implementation",{requestId});
+  $("editReviewDialog").close();state.pendingPreview=null;
+  await refresh();
+  toast("Applied "+files.length+" file edit(s).");
+  status("Approved changes applied");
+ }catch(error){
+  toast(String(error),true);status("Apply conflict or error");
+ }finally{button.disabled=false;button.textContent="Apply changes";}
+}
+async function cancelImplementation(){
+ const requestId=state.pendingPreview;
+ if(requestId&&invoke){try{await invoke("cancel_implementation",{requestId});}catch(error){toast(String(error),true);}}
+ state.pendingPreview=null;$("editReviewDialog").close();
+}
+$("implementButton").onclick=implementTask;
+$("applyImplementationBtn").onclick=applyImplementation;
+$("cancelImplementationBtn").onclick=cancelImplementation;
+$("closeReviewBtn").onclick=cancelImplementation;
+
 function formatBytes(bytes){
  const units=["B","KB","MB","GB","TB"];let value=Number(bytes)||0,index=0;
  while(value>=1024&&index<units.length-1){value/=1024;index++;}
@@ -102,6 +185,7 @@ async function sendChat(){
   meta.textContent="Request failed";status("Chat failed");
  }finally{
   $("sendButton").disabled=!Boolean(state.project&&state.model);
+  $("implementButton").disabled=!Boolean(state.project&&state.model);
   state.currentRequest=null;state.currentAssistantNode=null;
  }
 }
@@ -110,6 +194,19 @@ $("chatInput").addEventListener("keydown",event=>{
  if(event.key==="Enter"&&!event.shiftKey){event.preventDefault();sendChat();}
 });
 if(window.__TAURI__&&window.__TAURI__.event&&window.__TAURI__.event.listen){
+ window.__TAURI__.event.listen("wb-agent-token",event=>{
+  const payload=event.payload||{};
+  if(payload.request_id!==state.currentRequest)return;
+  let entry=state.agentNodes[payload.role];
+  if(!entry){
+   const container=document.createElement("div");container.className="agent-progress";
+   const title=document.createElement("b");title.textContent=payload.role;
+   const output=document.createElement("pre");container.append(title,output);
+   $("chatMessages").appendChild(container);entry={container,output};state.agentNodes[payload.role]=entry;
+  }
+  entry.output.textContent+=payload.text||"";
+  $("chatMessages").scrollTop=$("chatMessages").scrollHeight;
+ });
  window.__TAURI__.event.listen("wb-model-token",event=>{
   const payload=event.payload||{};
   if(payload.request_id===state.currentRequest&&state.currentAssistantNode){

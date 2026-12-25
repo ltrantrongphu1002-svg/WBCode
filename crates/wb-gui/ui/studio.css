@@ -33,3 +33,26 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);c
 .composer-controls{display:flex;align-items:center;gap:6px}
 .composer-controls input{width:62px;background:#171b23;border:1px solid #343b48;border-radius:4px;padding:4px;color:#aeb8ca;font:9px var(--mono)}
 .assistant-composer textarea:not(:disabled){color:#e4e8f0;border-color:#6578be}
+
+.composer-controls{display:flex;align-items:center;gap:5px;margin-top:8px}
+.composer-controls select,.composer-controls input{height:27px;background:#171b23;border:1px solid #343b48;border-radius:4px;color:#b9c2d2;font:9px var(--mono);padding:3px 4px;min-width:0}
+.composer-controls select{max-width:70px}.composer-controls input{width:55px}
+.composer-controls .button{padding:6px 8px;font-size:9px;white-space:nowrap}
+.edit-review-dialog{width:min(860px,94vw);max-height:86vh;overflow:hidden}
+.review-content{padding:18px;display:flex;flex-direction:column;max-height:86vh}
+.review-content>p{color:#c9d1e0;font-size:12px;line-height:1.6;white-space:pre-wrap;margin:12px 0}
+.review-roles{color:#98a5bd;font-size:10px;margin-bottom:10px}
+.review-files{overflow:auto;min-height:80px;max-height:55vh;border-top:1px solid var(--border);border-bottom:1px solid var(--border);padding:10px 0}
+.review-file{border:1px solid #343b48;border-radius:6px;margin:7px 0;background:#151922;overflow:hidden}
+.review-file summary{cursor:pointer;padding:9px 11px;font-size:11px;color:#d8e0ef}
+.review-file summary span{color:#8e9bb1;padding-left:8px;font-size:9px}
+.review-diff{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid #303744}
+.review-diff section{min-width:0;padding:8px;border-right:1px solid #303744}
+.review-diff section:last-child{border-right:0}
+.review-diff h4{margin:0 0 6px;font-size:9px;letter-spacing:.08em;color:#a2afc4}
+.review-diff pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:210px;overflow:auto;margin:0;color:#b9c4d6;font:10px/1.55 var(--mono)}
+.review-warning{margin-top:10px;padding:9px;border:1px solid #62513a;border-radius:5px;background:#27241f;color:#d8bf95;font-size:10px;line-height:1.5}
+.review-content .dialog-actions{flex:none}
+.agent-progress{border:1px solid #303746;border-radius:6px;padding:8px;background:#171d29;color:#aeb9d4;font-size:10px}
+.agent-progress b{display:block;margin-bottom:5px;color:#cdd6ec}
+.agent-progress pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#a8b3c8;font:10px/1.5 var(--mono);max-height:120px;overflow:auto}
