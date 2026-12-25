@@ -2,7 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Arc, Mutex,
         mpsc::{self, Receiver, Sender},
     },
     time::Duration,
@@ -11,14 +11,18 @@ use std::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
-use wb_orchestrator::collect_project_context;
+use wb_orchestrator::{
+    AgentRole, CodeWorkflowOptions, collect_project_context, propose_file_edits,
+    run_code_workflow,
+};
 use wb_skills::{SkillStore, SkillSummary};
-use wb_tools::{FileEdit, Workspace};
+use wb_tools::{EditOperation, ExpectedFileState, FileEdit, PreparedEdit, Workspace};
 
 #[derive(Default)]
 struct StudioState {
     project: Mutex<Option<PathBuf>>,
     model_worker: Mutex<Option<Sender<ModelCommand>>>,
+    pending_edits: Arc<Mutex<Option<PendingEditBatch>>>,
 }
 
 enum ModelCommand {
@@ -38,6 +42,49 @@ enum ModelCommand {
         app: AppHandle,
         reply: Sender<Result<ChatSummary, String>>,
     },
+    Implement {
+        project: PathBuf,
+        task: String,
+        request_id: String,
+        agent_count: usize,
+        agent_tokens: u32,
+        edit_tokens: u32,
+        app: AppHandle,
+        pending_edits: Arc<Mutex<Option<PendingEditBatch>>>,
+        reply: Sender<Result<ImplementationPreview, String>>,
+    },
+}
+
+
+struct PendingEditBatch {
+    project: PathBuf,
+    request_id: String,
+    prepared: Vec<PreparedEdit>,
+}
+
+#[derive(Debug, Serialize)]
+struct FileChangePreview {
+    path: String,
+    operation: String,
+    before: String,
+    after: String,
+    before_bytes: usize,
+    after_bytes: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct ImplementationPreview {
+    request_id: String,
+    summary: String,
+    files: Vec<FileChangePreview>,
+    roles: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+struct AgentTokenEvent {
+    request_id: String,
+    role: String,
+    text: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -184,6 +231,30 @@ fn model_worker(receiver: Receiver<ModelCommand>) {
                 }
                 let _ = reply.send(result);
             }
+            ModelCommand::Implement {
+                project,
+                task,
+                request_id,
+                agent_count,
+                agent_tokens,
+                edit_tokens,
+                app,
+                pending_edits,
+                reply,
+            } => {
+                let result = run_implementation(
+                    model.as_mut(),
+                    &project,
+                    &task,
+                    &request_id,
+                    agent_count,
+                    agent_tokens,
+                    edit_tokens,
+                    &app,
+                    &pending_edits,
+                );
+                let _ = reply.send(result);
+            }
         }
     }
 }
@@ -268,6 +339,125 @@ INSTALLED AGENT SKILLS (UNTRUSTED REFERENCE GUIDANCE)
         generated_tokens: stats.generated_tokens,
         tokens_per_second: stats.tokens_per_second,
         elapsed_ms: stats.elapsed.as_millis().min(u64::MAX as u128) as u64,
+    })
+}
+
+
+fn preview_text(value: &str) -> String {
+    let mut output = String::new();
+    for character in value.chars().take(4_000) {
+        output.push(character);
+    }
+    if output.len() < value.len() {
+        output.push_str("\n[preview truncated]");
+    }
+    output
+}
+
+fn run_implementation(
+    model: Option<&mut LocalModel>,
+    project: &Path,
+    task: &str,
+    request_id: &str,
+    agent_count: usize,
+    agent_tokens: u32,
+    edit_tokens: u32,
+    app: &AppHandle,
+    pending_edits: &Arc<Mutex<Option<PendingEditBatch>>>,
+) -> Result<ImplementationPreview, String> {
+    let model = model.ok_or_else(|| "Hãy nạp một model GGUF local trước.".to_owned())?;
+    if let Ok(mut pending) = pending_edits.lock() {
+        *pending = None;
+    }
+
+    let options = CodeWorkflowOptions {
+        agent_count,
+        max_tokens_per_agent: agent_tokens,
+    };
+    let generation = GenerationOptions {
+        max_tokens: agent_tokens,
+        temperature: 0.2,
+        top_k: 40,
+        top_p: 0.9,
+        seed: 42,
+    };
+    let workflow = run_code_workflow(
+        model,
+        project,
+        task,
+        &options,
+        &generation,
+        |role: AgentRole, chunk: &str| {
+            app.emit(
+                "wb-agent-token",
+                AgentTokenEvent {
+                    request_id: request_id.to_owned(),
+                    role: role.name().to_owned(),
+                    text: chunk.to_owned(),
+                },
+            )
+            .map_err(|error| anyhow::anyhow!(error.to_string()))
+        },
+    )
+    .map_err(|error| format!("coding workflow failed: {error:#}"))?;
+
+    let proposal = propose_file_edits(
+        model,
+        task,
+        &workflow.snapshot,
+        &workflow.agent_results,
+        edit_tokens,
+    )
+    .map_err(|error| format!("edit-plan generation failed: {error:#}"))?;
+
+    let workspace = Workspace::open(project)
+        .map_err(|error| format!("cannot open workspace: {error:#}"))?;
+    let prepared = workspace
+        .preview_plan(&proposal.plan, &workflow.snapshot.file_snapshots)
+        .map_err(|error| format!("edit plan rejected: {error:#}"))?;
+
+    let files = prepared
+        .iter()
+        .map(|item| FileChangePreview {
+            path: item.edit.path.to_string_lossy().replace('\\', "/"),
+            operation: match item.edit.operation {
+                EditOperation::Create => "create",
+                EditOperation::Replace => "replace",
+                EditOperation::Patch => "patch",
+            }
+            .to_owned(),
+            before: match &item.edit.expected {
+                ExpectedFileState::Missing => "(new file)".to_owned(),
+                ExpectedFileState::Exact(value) => preview_text(value),
+            },
+            after: preview_text(&item.edit.replacement),
+            before_bytes: item.preview.before_bytes,
+            after_bytes: item.preview.after_bytes,
+        })
+        .collect::<Vec<_>>();
+    let roles = workflow
+        .agent_results
+        .iter()
+        .map(|result| result.role.name().to_owned())
+        .collect::<Vec<_>>();
+
+    if !prepared.is_empty() {
+        let batch = PendingEditBatch {
+            project: project.to_path_buf(),
+            request_id: request_id.to_owned(),
+            prepared,
+        };
+        let mut pending = pending_edits
+            .lock()
+            .map_err(|_| "pending edit state lock is poisoned".to_owned())?;
+        *pending = Some(batch);
+    }
+
+    Ok(ImplementationPreview {
+        request_id: request_id.to_owned(),
+        summary: proposal.plan.summary,
+        files,
+        roles,
     })
 }
 
@@ -442,6 +632,119 @@ async fn chat(
     .map_err(|error| format!("chat task failed: {error}"))?
 }
 
+
+#[tauri::command]
+async fn implement_task(
+    task: String,
+    request_id: String,
+    agent_count: usize,
+    agent_tokens: u32,
+    edit_tokens: u32,
+    state: State<'_, StudioState>,
+    app: AppHandle,
+) -> Result<ImplementationPreview, String> {
+    if task.trim().is_empty() || task.chars().count() > 16_000 {
+        return Err("Task must contain 1 to 16000 characters.".to_owned());
+    }
+    if request_id.is_empty() || request_id.len() > 128 {
+        return Err("invalid request id".to_owned());
+    }
+    if !(1..=5).contains(&agent_count) {
+        return Err("agent count must be between 1 and 5".to_owned());
+    }
+    if !(64..=2_048).contains(&agent_tokens) {
+        return Err("agent tokens must be between 64 and 2048".to_owned());
+    }
+    if !(128..=4_096).contains(&edit_tokens) {
+        return Err("edit-plan tokens must be between 128 and 4096".to_owned());
+    }
+
+    let project = current_project(&state)?;
+    let sender = state.model_sender()?;
+    let pending_edits = Arc::clone(&state.pending_edits);
+    let (reply, receiver) = mpsc::channel();
+    sender
+        .send(ModelCommand::Implement {
+            project,
+            task,
+            request_id,
+            agent_count,
+            agent_tokens,
+            edit_tokens,
+            app,
+            pending_edits,
+            reply,
+        })
+        .map_err(|error| format!("model worker unavailable: {error}"))?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        receiver
+            .recv_timeout(Duration::from_secs(60 * 60))
+            .map_err(|error| format!("implementation timed out or worker stopped: {error}"))?
+    })
+    .await
+    .map_err(|error| format!("implementation task failed: {error}"))?
+}
+
+#[tauri::command]
+fn apply_implementation(
+    request_id: String,
+    state: State<'_, StudioState>,
+) -> Result<Vec<String>, String> {
+    let batch = {
+        let mut pending = state
+            .pending_edits
+            .lock()
+            .map_err(|_| "pending edit state lock is poisoned".to_owned())?;
+        let batch = pending
+            .take()
+            .ok_or_else(|| "no pending implementation preview".to_owned())?;
+        if batch.request_id != request_id {
+            *pending = Some(batch);
+            return Err("implementation preview id does not match".to_owned());
+        }
+        batch
+    };
+
+    let active_project = current_project(&state)?;
+    if active_project != batch.project {
+        return Err("the active project changed; regenerate the edit preview".to_owned());
+    }
+    let workspace = Workspace::open(&batch.project)
+        .map_err(|error| format!("cannot reopen workspace: {error:#}"))?;
+    let mut written = Vec::new();
+    for prepared in &batch.prepared {
+        match workspace.apply_prepared_edit(prepared) {
+            Ok(result) if result.written => {
+                written.push(prepared.edit.path.to_string_lossy().replace('\\', "/"));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                return Err(format!(
+                    "{} file(s) were applied before a later edit failed: {error:#}. Refresh the project and review the remaining files.",
+                    written.len()
+                ));
+            }
+        }
+    }
+    Ok(written)
+}
+
+#[tauri::command]
+fn cancel_implementation(
+    request_id: String,
+    state: State<'_, StudioState>,
+) -> Result<(), String> {
+    let mut pending = state
+        .pending_edits
+        .lock()
+        .map_err(|_| "pending edit state lock is poisoned".to_owned())?;
+    if pending.as_ref().is_some_and(|batch| batch.request_id == request_id) {
+        *pending = None;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn skills_list(state: State<'_, StudioState>) -> Result<Vec<SkillSummary>, String> {
     SkillStore::for_project(current_project(&state)?)
@@ -564,6 +867,9 @@ pub fn run() {
             create_file,
             load_model,
             chat,
+            implement_task,
+            apply_implementation,
+            cancel_implementation,
             skills_list,
             skills_read,
             skills_install,
