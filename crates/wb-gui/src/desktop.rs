@@ -402,10 +402,18 @@ async fn chat(
 ) -> Result<ChatSummary, String> {
     ensure!(!prompt.trim().is_empty(), "message must not be empty");
     ensure!(prompt.chars().count() <= 12_000, "message is too long");
-    ensure!(!request_id.is_empty() && request_id.len() <= 128, "invalid request id");
-    ensure!((32..=8_192).contains(&max_tokens), "max tokens must be between 32 and 8192");
-    ensure!(temperature.is_finite() && (0.0..=2.0).contains(&temperature),
-        "temperature must be between 0 and 2");
+    ensure!(
+        !request_id.is_empty() && request_id.len() <= 128,
+        "invalid request id"
+    );
+    ensure!(
+        (32..=8_192).contains(&max_tokens),
+        "max tokens must be between 32 and 8192"
+    );
+    ensure!(
+        temperature.is_finite() && (0.0..=2.0).contains(&temperature),
+        "temperature must be between 0 and 2"
+    );
     let project = current_project(&state)?;
     let sender = state.model_sender()?;
     let (reply, receiver) = mpsc::channel();
