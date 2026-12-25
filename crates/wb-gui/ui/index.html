@@ -42,11 +42,27 @@
   </main>
   <aside class="assistant-panel">
     <div class="assistant-heading"><div><span class="spark">✧</span><b>WB Assistant</b></div><span class="model-state">LOCAL · NOT LOADED</span></div>
-    <div class="assistant-content"><div class="assistant-intro"><div class="assistant-orb">W</div><h3>Code, with context.</h3><p>Open a project to give WB Code a safe, bounded view of your source.</p></div>
-      <div class="assistant-features"><div><span>⌁</span><div><b>Understand</b><small>Explore symbols and project structure.</small></div></div><div><span>✎</span><div><b>Make changes</b><small>Preview exact file edits before saving.</small></div></div><div><span>✧</span><div><b>Extend with Skills</b><small>Install reusable coding workflows.</small></div></div></div>
-      <div class="assistant-notice">The desktop shell is connected to workspace and Skills APIs. Local model loading and streaming chat are the next runtime integration step.</div>
+    <div class="assistant-content">
+      <div class="model-loader">
+        <div class="section-label">LOCAL GGUF MODEL</div>
+        <input id="modelPath" class="model-path" placeholder="D:\Models\your-coder-model.gguf" autocomplete="off">
+        <div class="model-options">
+          <label>Context tokens<input id="modelContext" type="number" min="0" value="0"></label>
+          <label>CPU threads<input id="modelThreads" type="number" min="0" value="0"></label>
+          <label>RAM budget MB<input id="modelMemory" type="number" min="0" value="0"></label>
+        </div>
+        <button id="loadModelBtn" class="button button-primary">Load local model · CPU</button>
+        <div id="modelInfo" class="model-info">Choose a GGUF file on this computer. 0 means automatic.</div>
+      </div>
+      <div class="chat-messages" id="chatMessages">
+        <div class="assistant-placeholder"><div class="assistant-orb">W</div><b>Ready when you are.</b><p>Load one local GGUF model and open a project to start coding chat.</p></div>
+      </div>
     </div>
-    <div class="assistant-composer"><textarea placeholder="Ask about your codebase…" disabled></textarea><div class="composer-footer"><span>One local model · No cloud inference</span><button disabled class="send-button">↑</button></div></div>
+    <div class="assistant-composer">
+      <textarea id="chatInput" placeholder="Ask about your codebase…" disabled></textarea>
+      <div class="composer-footer"><span id="chatHint">One local model · No cloud inference</span><div class="composer-controls"><input id="chatMaxTokens" type="number" min="32" max="8192" value="1024" title="Max output tokens"><button id="sendButton" disabled class="send-button">↑</button></div></div>
+    </div>
+v class="assistant-composer"><textarea placeholder="Ask about your codebase…" disabled></textarea><div class="composer-footer"><span>One local model · No cloud inference</span><button disabled class="send-button">↑</button></div></div>
   </aside>
 </div>
 <footer class="statusbar"><div><span class="status-dot"></span><span id="statusText">Ready</span><span class="status-sep">|</span><span id="statusRoot">No folder opened</span></div><div><span>UTF-8</span><span>Spaces: 4</span><span>WB Engine</span></div></footer>

@@ -9,7 +9,7 @@ function openDialog(){$("openDialog").showModal();}
 $("openProjectBtn").onclick=openDialog;$("sidebarOpenBtn").onclick=openDialog;$("heroOpenBtn").onclick=openDialog;
 $("heroSkillsBtn").onclick=()=>setView("skills");
 $("openForm").addEventListener("submit",async e=>{if(e.submitter&&e.submitter.value==="cancel")return;e.preventDefault();const path=$("projectPath").value.trim();if(path)await openProject(path);});
-async function openProject(path){if(!ready())return;status("Opening project…");try{const info=await invoke("open_project",{path});state.project=info;state.files=info.files;state.opened={};state.active=null;$("projectLabel").textContent=info.name;$("statusRoot").textContent=info.root;$("openDialog").close();renderExplorer();welcome("Project opened. Select a source file.");status("Workspace ready");toast("Opened "+info.name);}catch(err){status("Open failed");toast(String(err),true);}}
+async function openProject(path){if(!ready())return;status("Opening project…");try{const info=await invoke("open_project",{path});state.project=info;state.files=info.files;state.opened={};state.active=null;$("projectLabel").textContent=info.name;$("statusRoot").textContent=info.root;$("openDialog").close();renderExplorer();updateChatControls();welcome("Project opened. Select a source file.");status("Workspace ready");toast("Opened "+info.name);}catch(err){status("Open failed");toast(String(err),true);}}
 function setView(view){state.view=view;document.querySelectorAll(".activity").forEach(b=>b.classList.toggle("active",b.dataset.view===view));const labels={explorer:"EXPLORER",search:"SEARCH",skills:"AGENT SKILLS",source:"SOURCE CONTROL"};$("sidebarTitle").textContent=labels[view]||"EXPLORER";if(view==="explorer")renderExplorer();else if(view==="skills")renderSkills();else if(view==="search")renderSearch();else renderSource();}
 document.querySelectorAll(".activity").forEach(b=>b.onclick=()=>setView(b.dataset.view));
 function icon(name){const ext=name.split(".").pop().toLowerCase();const icons={rs:"◈",js:"◉",ts:"◉",tsx:"◉",jsx:"◉",json:"{}",md:"M",html:"◇",css:"#",toml:"⚙",py:"●",yml:"⚙",yaml:"⚙"};return icons[ext]||"·";}
@@ -35,3 +35,87 @@ function fillQuickOpen(){const q=$("quickOpenInput").value.toLowerCase();const f
 $("quickOpenInput").oninput=fillQuickOpen;
 document.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();saveFile();}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="p"){e.preventDefault();if(!state.project){openDialog();return;}$("quickOpenDialog").showModal();$("quickOpenInput").value="";fillQuickOpen();}if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==="e")setView("explorer");});
 status(invoke?"WB Studio desktop connected":"Preview mode — launch Tauri desktop for file access");
+
+function updateChatControls(){
+ const ready=Boolean(state.project&&state.model);
+ $("chatInput").disabled=!ready;
+ $("sendButton").disabled=!ready;
+ $("chatHint").textContent=state.model
+  ? (state.project?"Local model ready · project context active":"Open a project to enable coding chat")
+  : "One local GGUF model · No cloud inference";
+ const badge=document.querySelector(".model-state");
+ if(badge)badge.textContent=state.model?"LOCAL · READY":"LOCAL · NOT LOADED";
+}
+async function loadLocalModel(){
+ if(!ready())return;
+ const path=$("modelPath").value.trim();
+ if(!path){toast("Enter the full path to a GGUF model.",true);return;}
+ const button=$("loadModelBtn");button.disabled=true;button.textContent="Loading model…";
+ $("modelInfo").textContent="Loading one local GGUF model on CPU. Memory preflight is active…";
+ status("Loading local model…");
+ try{
+  const info=await invoke("load_model",{
+   path,
+   contextTokens:Number($("modelContext").value)||0,
+   threads:Number($("modelThreads").value)||0,
+   memoryBudgetMib:Number($("modelMemory").value)||0
+  });
+  state.model=info;
+  $("modelInfo").textContent=info.parameters.toLocaleString()+" parameters · "+info.layers+" layers · "+info.context_tokens+" tokens · weights "+formatBytes(info.weight_bytes);
+  $("modelPath").value=info.path;
+  updateChatControls();status("Local model ready");toast("Loaded one local model");
+ }catch(error){
+  $("modelInfo").textContent=String(error);status("Model load failed");toast(String(error),true);
+ }finally{button.disabled=false;button.textContent=state.model?"Reload local model":"Load local model · CPU";}
+}
+function formatBytes(bytes){
+ const units=["B","KB","MB","GB","TB"];let value=Number(bytes)||0,index=0;
+ while(value>=1024&&index<units.length-1){value/=1024;index++;}
+ return value.toFixed(index===0?0:1)+" "+units[index];
+}
+$("loadModelBtn").onclick=loadLocalModel;
+function addChatMessage(role,text){
+ const node=document.createElement("div");node.className="chat-message "+role;node.textContent=text||"";
+ $("chatMessages").appendChild(node);node.scrollIntoView({block:"nearest"});
+ return node;
+}
+async function sendChat(){
+ if(!state.project||!state.model){toast("Open a project and load a local model first.",true);return;}
+ const prompt=$("chatInput").value.trim();if(!prompt)return;
+ const maxTokens=Math.max(32,Math.min(8192,Number($("chatMaxTokens").value)||1024));
+ const requestId=crypto.randomUUID();
+ $("chatMessages").querySelector(".assistant-placeholder")?.remove();
+ addChatMessage("user",prompt);
+ const responseNode=addChatMessage("assistant","");
+ const meta=document.createElement("div");meta.className="chat-meta";meta.textContent="Generating with the local model…";$("chatMessages").appendChild(meta);
+ state.currentRequest=requestId;state.currentAssistantNode=responseNode;
+ $("chatInput").value="";$("sendButton").disabled=true;status("Generating response…");
+ try{
+  const result=await invoke("chat",{prompt,requestId,maxTokens,temperature:0.2});
+  if(state.currentRequest===requestId){
+   meta.textContent=result.generated_tokens+" tokens · "+result.tokens_per_second.toFixed(2)+" tokens/s · "+(result.elapsed_ms/1000).toFixed(1)+"s";
+   if(!responseNode.textContent.trim())responseNode.textContent="(No text returned.)";
+  }
+  status("Ready");
+ }catch(error){
+  responseNode.classList.add("error");responseNode.textContent+=(responseNode.textContent?"\n\n":"")+String(error);
+  meta.textContent="Request failed";status("Chat failed");
+ }finally{
+  $("sendButton").disabled=!Boolean(state.project&&state.model);
+  state.currentRequest=null;state.currentAssistantNode=null;
+ }
+}
+$("sendButton").onclick=sendChat;
+$("chatInput").addEventListener("keydown",event=>{
+ if(event.key==="Enter"&&!event.shiftKey){event.preventDefault();sendChat();}
+});
+if(window.__TAURI__&&window.__TAURI__.event&&window.__TAURI__.event.listen){
+ window.__TAURI__.event.listen("wb-model-token",event=>{
+  const payload=event.payload||{};
+  if(payload.request_id===state.currentRequest&&state.currentAssistantNode){
+   state.currentAssistantNode.textContent+=payload.text||"";
+   $("chatMessages").scrollTop=$("chatMessages").scrollHeight;
+  }
+ });
+}
+updateChatControls();
