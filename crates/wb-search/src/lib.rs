@@ -92,9 +92,7 @@ impl IndexCollector {
         entries.sort_by_key(|entry| entry.file_name());
 
         for entry in entries {
-            if self.documents.len() >= MAX_LOCAL_FILES
-                || self.bytes >= MAX_LOCAL_INDEX_BYTES
-            {
+            if self.documents.len() >= MAX_LOCAL_FILES || self.bytes >= MAX_LOCAL_INDEX_BYTES {
                 self.truncated = true;
                 break;
             }
@@ -158,7 +156,9 @@ pub fn index_project(project_root: impl AsRef<Path>) -> Result<ProjectIndexInfo>
     let root = canonical_project_root(project_root.as_ref())?;
     let mut collector = IndexCollector::default();
     collector.walk(&root, &root, 0)?;
-    collector.documents.sort_by(|left, right| left.path.cmp(&right.path));
+    collector
+        .documents
+        .sort_by(|left, right| left.path.cmp(&right.path));
 
     let indexed_at_unix = now_unix();
     let index = LocalIndex {
@@ -213,7 +213,10 @@ pub fn search_local(
     );
     let index: LocalIndex =
         serde_json::from_slice(&raw).context("local index is corrupt; rebuild it")?;
-    ensure!(index.version == INDEX_VERSION, "local index version is outdated; rebuild it");
+    ensure!(
+        index.version == INDEX_VERSION,
+        "local index version is outdated; rebuild it"
+    );
     ensure!(
         index.project_root == root.display().to_string(),
         "local index belongs to a different project"
@@ -230,9 +233,8 @@ pub fn search_local(
         let path_lower = document.path.to_ascii_lowercase();
         let mut score = 0u32;
         for term in &terms {
-            score = score.saturating_add(
-                (lower.matches(term).count().min(100) as u32).saturating_mul(3),
-            );
+            score = score
+                .saturating_add((lower.matches(term).count().min(100) as u32).saturating_mul(3));
             if path_lower.contains(term) {
                 score = score.saturating_add(8);
             }
@@ -250,7 +252,10 @@ pub fn search_local(
         });
     }
     hits.sort_by(|left, right| {
-        right.score.cmp(&left.score).then_with(|| left.path.cmp(&right.path))
+        right
+            .score
+            .cmp(&left.score)
+            .then_with(|| left.path.cmp(&right.path))
     });
     hits.truncate(limit.clamp(1, 100));
     Ok(hits)
@@ -278,9 +283,7 @@ pub fn search_web(
                 response.status = "offline_cache".to_owned();
                 response
             })
-            .ok_or_else(|| {
-                anyhow::anyhow!("offline mode: no cached web results for this query")
-            });
+            .ok_or_else(|| anyhow::anyhow!("offline mode: no cached web results for this query"));
     }
 
     match fetch_duckduckgo(&query) {
@@ -336,9 +339,15 @@ fn fetch_duckduckgo(query: &str) -> Result<Vec<WebSearchResult>> {
         .as_reader()
         .take(MAX_WEB_BYTES as u64 + 1)
         .read_to_string(&mut html)?;
-    ensure!(html.len() <= MAX_WEB_BYTES, "web search response exceeded 2 MiB");
+    ensure!(
+        html.len() <= MAX_WEB_BYTES,
+        "web search response exceeded 2 MiB"
+    );
     let results = parse_duckduckgo_html(&html);
-    ensure!(!results.is_empty(), "search provider returned no parseable public results");
+    ensure!(
+        !results.is_empty(),
+        "search provider returned no parseable public results"
+    );
     Ok(results)
 }
 
@@ -369,7 +378,9 @@ fn parse_duckduckgo_html(html: &str) -> Vec<WebSearchResult> {
         let anchor_end = tag_end + 1 + anchor_end_relative;
         let title = strip_html(&html[tag_end + 1..anchor_end]);
         cursor = anchor_end + 4;
-        let Some(url) = unwrap_duckduckgo_redirect(&href).and_then(|item| sanitize_public_url(&item)) else {
+        let Some(url) =
+            unwrap_duckduckgo_redirect(&href).and_then(|item| sanitize_public_url(&item))
+        else {
             continue;
         };
         if title.is_empty() {
@@ -517,10 +528,7 @@ pub fn sanitize_public_url(value: &str) -> Option<String> {
     let labels = host.split('.').collect::<Vec<_>>();
     if labels.len() < 2
         || labels.iter().any(|label| {
-            label.is_empty()
-                || label.starts_with('-')
-                || label.ends_with('-')
-                || label.len() > 63
+            label.is_empty() || label.starts_with('-') || label.ends_with('-') || label.len() > 63
         })
         || port.is_some_and(|port| port != "443")
     {
@@ -578,29 +586,85 @@ fn excerpt_for(content: &str, terms: &[String]) -> String {
 fn should_skip_directory(name: &str) -> bool {
     matches!(
         name,
-        ".git" | ".wb" | "target" | "node_modules" | "vendor" | "dist" | "build"
-            | "coverage" | ".venv" | "venv" | "__pycache__" | ".next" | ".nuxt"
-            | ".cache" | ".ssh" | ".aws" | ".azure" | ".kube" | ".gnupg"
-            | "secrets" | "credentials" | "pods" | "third_party" | "out"
+        ".git"
+            | ".wb"
+            | "target"
+            | "node_modules"
+            | "vendor"
+            | "dist"
+            | "build"
+            | "coverage"
+            | ".venv"
+            | "venv"
+            | "__pycache__"
+            | ".next"
+            | ".nuxt"
+            | ".cache"
+            | ".ssh"
+            | ".aws"
+            | ".azure"
+            | ".kube"
+            | ".gnupg"
+            | "secrets"
+            | "credentials"
+            | "pods"
+            | "third_party"
+            | "out"
     ) || (name.starts_with('.') && name != ".github")
 }
 
 fn is_indexable_file(path: &Path) -> bool {
-    let name = path.file_name().and_then(|value| value.to_str()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
     if name.to_ascii_lowercase().starts_with(".env") || is_protected_path(path) {
         return false;
     }
-    let extension = path.extension().and_then(|value| value.to_str()).unwrap_or_default();
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
     matches!(
         extension.to_ascii_lowercase().as_str(),
-        "rs" | "md" | "txt" | "toml" | "json" | "yaml" | "yml" | "ts" | "tsx"
-            | "js" | "jsx" | "mjs" | "c" | "h" | "cpp" | "hpp" | "py" | "go"
-            | "java" | "kt" | "swift" | "cs" | "php" | "rb" | "sh" | "sql"
-            | "html" | "css" | "scss" | "vue" | "svelte"
+        "rs" | "md"
+            | "txt"
+            | "toml"
+            | "json"
+            | "yaml"
+            | "yml"
+            | "ts"
+            | "tsx"
+            | "js"
+            | "jsx"
+            | "mjs"
+            | "c"
+            | "h"
+            | "cpp"
+            | "hpp"
+            | "py"
+            | "go"
+            | "java"
+            | "kt"
+            | "swift"
+            | "cs"
+            | "php"
+            | "rb"
+            | "sh"
+            | "sql"
+            | "html"
+            | "css"
+            | "scss"
+            | "vue"
+            | "svelte"
     ) || matches!(
         name,
-        "Cargo.toml" | "package.json" | "pyproject.toml" | "requirements.txt"
-            | "Makefile" | "Dockerfile"
+        "Cargo.toml"
+            | "package.json"
+            | "pyproject.toml"
+            | "requirements.txt"
+            | "Makefile"
+            | "Dockerfile"
     )
 }
 
@@ -609,7 +673,10 @@ fn canonical_project_root(path: &Path) -> Result<PathBuf> {
         .canonicalize()
         .with_context(|| format!("project path does not exist: {}", path.display()))?;
     ensure!(root.is_dir(), "project path must be a directory");
-    ensure!(!is_protected_path(&root), "project root is in a protected directory");
+    ensure!(
+        !is_protected_path(&root),
+        "project root is in a protected directory"
+    );
     Ok(root)
 }
 
@@ -634,7 +701,10 @@ fn ensure_search_directory(root: &Path) -> Result<PathBuf> {
     let search = wb.join("search");
     ensure_safe_directory(&search)?;
     let canonical = search.canonicalize()?;
-    ensure!(canonical.starts_with(root), "search cache escapes project root");
+    ensure!(
+        canonical.starts_with(root),
+        "search cache escapes project root"
+    );
     Ok(canonical)
 }
 
@@ -644,7 +714,10 @@ fn read_cached_response(path: &Path, query: &str) -> Result<WebSearchResponse> {
         metadata.is_file() && !metadata.file_type().is_symlink(),
         "web cache entry must be a regular file"
     );
-    ensure!(metadata.len() <= MAX_CACHE_BYTES as u64, "web cache entry is too large");
+    ensure!(
+        metadata.len() <= MAX_CACHE_BYTES as u64,
+        "web cache entry is too large"
+    );
     let bytes = fs::read(path)?;
     let response: WebSearchResponse = serde_json::from_slice(&bytes)?;
     ensure!(response.query == query, "web cache query mismatch");
@@ -734,7 +807,6 @@ mod tests {
         std::env::temp_dir().join(format!("wb-search-test-{}-{nonce}", std::process::id()))
     }
 
-
     #[test]
     fn url_filter_rejects_ipv6_private_and_nonstandard_hosts() {
         assert!(sanitize_public_url("https://[::1]/admin").is_none());
@@ -790,8 +862,16 @@ mod tests {
         let root = temp_root();
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(root.join("secrets")).unwrap();
-        fs::write(root.join("src/lib.rs"), "pub fn offline_search() { /* local index */ }\n").unwrap();
-        fs::write(root.join("secrets/notes.txt"), "private credential hunting\n").unwrap();
+        fs::write(
+            root.join("src/lib.rs"),
+            "pub fn offline_search() { /* local index */ }\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("secrets/notes.txt"),
+            "private credential hunting\n",
+        )
+        .unwrap();
 
         let info = index_project(&root).unwrap();
         assert_eq!(info.documents, 1);

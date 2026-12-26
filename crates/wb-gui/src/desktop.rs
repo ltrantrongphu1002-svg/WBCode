@@ -14,8 +14,11 @@ use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
 use wb_orchestrator::{
     AgentRole, CodeWorkflowOptions, collect_project_context, propose_file_edits, run_code_workflow,
 };
+use wb_search::{
+    LocalSearchResult, ProjectIndexInfo, WebSearchResponse, index_project as build_local_index,
+    search_local as local_search, search_web as web_search,
+};
 use wb_skills::{SkillInstallResult, SkillScanReport, SkillStore, SkillSummary};
-use wb_search::{index_project as build_local_index, search_local as local_search, search_web as web_search, LocalSearchResult, ProjectIndexInfo, WebSearchResponse};
 use wb_tools::{EditOperation, ExpectedFileState, FileEdit, PreparedEdit, Workspace};
 
 #[derive(Default)]
@@ -754,7 +757,6 @@ fn cancel_implementation(request_id: String, state: State<'_, StudioState>) -> R
     }
     Ok(())
 }
-
 
 #[tauri::command]
 async fn index_project(state: State<'_, StudioState>) -> Result<ProjectIndexInfo, String> {

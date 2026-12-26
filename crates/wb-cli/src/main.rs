@@ -17,8 +17,8 @@ use wb_orchestrator::{
     AgentRole, CodeWorkflowOptions, EditOperation, ExpectedFileState, PreparedEdit, Workspace,
     propose_file_edits, run_code_workflow,
 };
-use wb_skills::SkillStore;
 use wb_search::{index_project, search_local, search_web};
+use wb_skills::SkillStore;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 const MIB: u64 = 1024 * 1024;
@@ -353,9 +353,13 @@ fn run() -> Result<()> {
                 seed,
             },
         ),
-        Commands::Search { query, project, web, offline, limit } => {
-            run_search(project, &query, web, offline, limit)
-        }
+        Commands::Search {
+            query,
+            project,
+            web,
+            offline,
+            limit,
+        } => run_search(project, &query, web, offline, limit),
         Commands::Index { project } => run_project_index(project),
         Commands::Skills { action } => run_skill_action(action),
         Commands::Config { action } => match action {
@@ -370,14 +374,16 @@ fn run() -> Result<()> {
     }
 }
 
-
 fn print_skill_scan_report(report: &wb_skills::SkillScanReport) {
     println!("WB Code — Skill Security Gate");
     println!("Skill: {} — {}", report.name, report.description);
     println!("Repository: {}", report.repository);
     println!("Path: {}", report.source_path);
     println!("Pinned revision: {}", report.revision);
-    println!("Files: {} | Size: {} bytes", report.file_count, report.total_bytes);
+    println!(
+        "Files: {} | Size: {} bytes",
+        report.file_count, report.total_bytes
+    );
     println!("Decision: {:?}", report.decision);
     if report.findings.is_empty() {
         println!("Findings: none detected by current static rules.");
@@ -385,23 +391,24 @@ fn print_skill_scan_report(report: &wb_skills::SkillScanReport) {
     for finding in &report.findings {
         println!(
             "[{:?}] {}:{} — {} ({})",
-            finding.severity,
-            finding.path,
-            finding.line,
-            finding.message,
-            finding.rule_id
+            finding.severity, finding.path, finding.line, finding.message, finding.rule_id
         );
     }
     println!("Disclaimer: {}", report.disclaimer);
 }
 
-
 fn run_project_index(project: PathBuf) -> Result<()> {
     let info = index_project(&project)?;
     println!("WB Code — Offline project index");
     println!("Project: {}", info.project_root);
-    println!("Documents: {} | Indexed bytes: {}", info.documents, info.bytes_indexed);
-    println!("Truncated: {} | Indexed at: {}", info.truncated, info.indexed_at_unix);
+    println!(
+        "Documents: {} | Indexed bytes: {}",
+        info.documents, info.bytes_indexed
+    );
+    println!(
+        "Truncated: {} | Indexed at: {}",
+        info.truncated, info.indexed_at_unix
+    );
     println!("Index stored under .wb/search/local-index.json");
     Ok(())
 }
@@ -424,9 +431,19 @@ fn run_search(
     }
 
     if include_web {
-        println!("\nWB Code — Safe web search ({})", if offline { "offline cache only" } else { "online" });
+        println!(
+            "\nWB Code — Safe web search ({})",
+            if offline {
+                "offline cache only"
+            } else {
+                "online"
+            }
+        );
         let web = search_web(&project, query, offline)?;
-        println!("Status: {} | Cached: {} | Stale: {}", web.status, web.from_cache, web.stale);
+        println!(
+            "Status: {} | Cached: {} | Stale: {}",
+            web.status, web.from_cache, web.stale
+        );
         for result in web.results {
             println!("\n[{}] {}", result.source, result.title);
             println!("{}", result.url);

@@ -10,8 +10,8 @@ mod project;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, ensure};
-use project::{ProjectSnapshot, collect_project_snapshot as collect_snapshot};
 pub use project::{ProjectProfile, ProjectScale};
+use project::{ProjectSnapshot, collect_project_snapshot as collect_snapshot};
 pub use wb_agent::{AgentResult, AgentRole};
 use wb_agent::{AgentTeam, MAX_CODE_AGENTS};
 pub use wb_index::RustIndex;

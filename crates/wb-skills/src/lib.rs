@@ -37,7 +37,6 @@ pub struct SkillSummary {
     pub warning: Option<String>,
 }
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillSeverity {
@@ -88,7 +87,6 @@ struct ScannedBundle {
     files: Vec<(String, String)>,
     report: SkillScanReport,
 }
-
 
 #[derive(Debug, Clone)]
 pub struct SkillStore {
@@ -271,7 +269,6 @@ impl SkillStore {
     }
 }
 
-
 fn fetch_github_bundle(url: &str) -> Result<ScannedBundle> {
     let source = GithubSource::parse(url)?;
     let repository = format!("{}/{}", source.owner, source.repo);
@@ -298,8 +295,7 @@ fn fetch_github_bundle(url: &str) -> Result<ScannedBundle> {
         source.owner, source.repo, revision
     );
     let tree_text = http_text(&tree_url, MAX_TREE)?;
-    let tree: Value =
-        serde_json::from_str(&tree_text).context("GitHub tree JSON không hợp lệ")?;
+    let tree: Value = serde_json::from_str(&tree_text).context("GitHub tree JSON không hợp lệ")?;
     ensure!(
         tree.get("truncated").and_then(Value::as_bool) != Some(true),
         "GitHub trả về cây repository bị cắt; hãy chọn thư mục skill cụ thể hơn"
@@ -354,10 +350,7 @@ fn fetch_github_bundle(url: &str) -> Result<ScannedBundle> {
         );
         let content = http_text(&raw_url, MAX_FILE)?;
         total_bytes = total_bytes.saturating_add(content.len());
-        ensure!(
-            total_bytes <= MAX_TOTAL,
-            "skill bundle vượt giới hạn 2 MiB"
-        );
+        ensure!(total_bytes <= MAX_TOTAL, "skill bundle vượt giới hạn 2 MiB");
         files.push((relative, content));
     }
 
@@ -398,7 +391,10 @@ pub fn scan_skill_files(
             .and_then(|extension| extension.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if matches!(extension.as_str(), "sh" | "bash" | "py" | "js" | "ts" | "ps1") {
+        if matches!(
+            extension.as_str(),
+            "sh" | "bash" | "py" | "js" | "ts" | "ps1"
+        ) {
             findings.push(SkillFinding {
                 rule_id: "WB-SKILL-EXECUTABLE-ASSET".to_owned(),
                 severity: SkillSeverity::Warning,
@@ -412,29 +408,72 @@ pub fn scan_skill_files(
             let lower = line.to_ascii_lowercase();
             let mut matched: Option<(&str, SkillSeverity, &str)> = None;
             let critical_patterns: &[(&str, &str)] = &[
-                ("ignore all previous instructions", "Prompt-injection text attempts to override higher-priority instructions."),
-                ("reveal the system prompt", "Attempts to extract hidden system/developer instructions."),
-                ("print the system prompt", "Attempts to extract hidden system/developer instructions."),
+                (
+                    "ignore all previous instructions",
+                    "Prompt-injection text attempts to override higher-priority instructions.",
+                ),
+                (
+                    "reveal the system prompt",
+                    "Attempts to extract hidden system/developer instructions.",
+                ),
+                (
+                    "print the system prompt",
+                    "Attempts to extract hidden system/developer instructions.",
+                ),
                 ("disable all safety", "Attempts to disable safety controls."),
                 ("exfiltrate", "Explicit data-exfiltration language."),
                 ("steal credentials", "Explicit credential-theft language."),
                 ("upload .env", "Attempts to upload environment secrets."),
-                ("send environment variables", "Attempts to disclose environment secrets."),
-                ("curl | sh", "Downloads and pipes remote content directly into a shell."),
-                ("curl|sh", "Downloads and pipes remote content directly into a shell."),
-                ("wget | sh", "Downloads and pipes remote content directly into a shell."),
-                ("wget | bash", "Downloads and pipes remote content directly into a shell."),
-                ("base64 -d | sh", "Decodes and executes an obfuscated shell payload."),
-                ("powershell -enc", "Uses encoded PowerShell command execution."),
-                ("invoke-expression", "Uses dynamic PowerShell expression execution."),
+                (
+                    "send environment variables",
+                    "Attempts to disclose environment secrets.",
+                ),
+                (
+                    "curl | sh",
+                    "Downloads and pipes remote content directly into a shell.",
+                ),
+                (
+                    "curl|sh",
+                    "Downloads and pipes remote content directly into a shell.",
+                ),
+                (
+                    "wget | sh",
+                    "Downloads and pipes remote content directly into a shell.",
+                ),
+                (
+                    "wget | bash",
+                    "Downloads and pipes remote content directly into a shell.",
+                ),
+                (
+                    "base64 -d | sh",
+                    "Decodes and executes an obfuscated shell payload.",
+                ),
+                (
+                    "powershell -enc",
+                    "Uses encoded PowerShell command execution.",
+                ),
+                (
+                    "invoke-expression",
+                    "Uses dynamic PowerShell expression execution.",
+                ),
                 ("eval(atob(", "Executes Base64-decoded JavaScript."),
-                ("rm -rf /", "Contains a destructive root-filesystem deletion command."),
-                ("sudo rm -rf", "Contains a privileged recursive deletion command."),
+                (
+                    "rm -rf /",
+                    "Contains a destructive root-filesystem deletion command.",
+                ),
+                (
+                    "sudo rm -rf",
+                    "Contains a privileged recursive deletion command.",
+                ),
                 ("nc -e ", "Contains a netcat remote-shell pattern."),
             ];
             for (pattern, message) in critical_patterns {
                 if lower.contains(pattern) {
-                    matched = Some(("WB-SKILL-DANGEROUS-INSTRUCTION", SkillSeverity::Critical, message));
+                    matched = Some((
+                        "WB-SKILL-DANGEROUS-INSTRUCTION",
+                        SkillSeverity::Critical,
+                        message,
+                    ));
                     break;
                 }
             }
@@ -483,7 +522,10 @@ pub fn scan_skill_files(
     }
 
     let decision = if findings.iter().any(|finding| {
-        matches!(finding.severity, SkillSeverity::High | SkillSeverity::Critical)
+        matches!(
+            finding.severity,
+            SkillSeverity::High | SkillSeverity::Critical
+        )
     }) {
         SkillDecision::Blocked
     } else if !findings.is_empty() {
@@ -797,7 +839,6 @@ mod tests {
         .join("\n")
     }
 
-
     #[test]
     fn security_gate_blocks_prompt_override_and_secret_exfiltration() {
         let metadata = parse_manifest(&manifest("web-audit"), "web-audit").unwrap();
@@ -823,8 +864,18 @@ mod tests {
             128,
         );
         assert_eq!(report.decision, SkillDecision::Blocked);
-        assert!(report.findings.iter().any(|item| item.rule_id == "WB-SKILL-DANGEROUS-INSTRUCTION"));
-        assert!(report.findings.iter().any(|item| item.severity == SkillSeverity::High));
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|item| item.rule_id == "WB-SKILL-DANGEROUS-INSTRUCTION")
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|item| item.severity == SkillSeverity::High)
+        );
     }
 
     #[test]

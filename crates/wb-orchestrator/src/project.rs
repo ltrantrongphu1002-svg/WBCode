@@ -58,7 +58,6 @@ const INCLUDED_EXTENSIONS: &[&str] = &[
     "scss", "vue", "svelte",
 ];
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectScale {
@@ -81,28 +80,50 @@ pub struct ProjectProfile {
 }
 
 fn classify_project(file_count: usize, estimated_bytes: u64) -> ProjectProfile {
-    let (scale, max_files, source_budget_percent, skill_budget_percent, recommended_roles, strategy) =
-        if file_count <= 40 && estimated_bytes <= 1 * 1024 * 1024 {
-            (
-                ProjectScale::Tiny, 180, 78, 12, 2,
-                "Read nearly all source and tests; keep the complete local picture.",
-            )
-        } else if file_count <= 250 && estimated_bytes <= 16 * 1024 * 1024 {
-            (
-                ProjectScale::Small, 140, 72, 15, 3,
-                "Broad module scan, dependency manifests, and focused API map.",
-            )
-        } else if file_count <= 1_000 && estimated_bytes <= 128 * 1024 * 1024 {
-            (
-                ProjectScale::Medium, 96, 65, 15, 4,
-                "Priority modules plus symbol index; avoid dumping generated or low-value files.",
-            )
-        } else {
-            (
-                ProjectScale::Large, 64, 55, 10, 5,
-                "Manifest-first, module/symbol map, then targeted source slices for large repositories.",
-            )
-        };
+    let (
+        scale,
+        max_files,
+        source_budget_percent,
+        skill_budget_percent,
+        recommended_roles,
+        strategy,
+    ) = if file_count <= 40 && estimated_bytes <= 1 * 1024 * 1024 {
+        (
+            ProjectScale::Tiny,
+            180,
+            78,
+            12,
+            2,
+            "Read nearly all source and tests; keep the complete local picture.",
+        )
+    } else if file_count <= 250 && estimated_bytes <= 16 * 1024 * 1024 {
+        (
+            ProjectScale::Small,
+            140,
+            72,
+            15,
+            3,
+            "Broad module scan, dependency manifests, and focused API map.",
+        )
+    } else if file_count <= 1_000 && estimated_bytes <= 128 * 1024 * 1024 {
+        (
+            ProjectScale::Medium,
+            96,
+            65,
+            15,
+            4,
+            "Priority modules plus symbol index; avoid dumping generated or low-value files.",
+        )
+    } else {
+        (
+            ProjectScale::Large,
+            64,
+            55,
+            10,
+            5,
+            "Manifest-first, module/symbol map, then targeted source slices for large repositories.",
+        )
+    };
 
     ProjectProfile {
         scale,
@@ -212,16 +233,16 @@ pub(crate) fn collect_project_snapshot(
             .then_with(|| left.cmp(right))
     });
     if collector.files.len() > project_profile.max_files.min(MAX_FILES) {
-        collector.files.truncate(project_profile.max_files.min(MAX_FILES));
+        collector
+            .files
+            .truncate(project_profile.max_files.min(MAX_FILES));
         collector.truncated = true;
     }
 
-    let source_budget_bytes = max_total_bytes
-        .saturating_mul(project_profile.source_budget_percent as usize)
-        / 100;
-    let skill_budget_bytes = max_total_bytes
-        .saturating_mul(project_profile.skill_budget_percent as usize)
-        / 100;
+    let source_budget_bytes =
+        max_total_bytes.saturating_mul(project_profile.source_budget_percent as usize) / 100;
+    let skill_budget_bytes =
+        max_total_bytes.saturating_mul(project_profile.skill_budget_percent as usize) / 100;
 
     let mut content = String::new();
     let mut bytes_included = 0usize;
@@ -461,7 +482,6 @@ mod tests {
             .as_nanos();
         std::env::temp_dir().join(format!("wb-code-snapshot-{}-{nonce}", std::process::id()))
     }
-
 
     #[test]
     fn project_profiles_scale_context_strategy_and_role_count() {
