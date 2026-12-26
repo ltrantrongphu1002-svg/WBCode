@@ -895,11 +895,15 @@ fn unified_diff_lines(path: &str, old: &str, new: &str) -> Vec<String> {
             match kind {
                 ' ' => {
                     output.push(format!(" {}", sanitize_terminal_text(line)));
-                    if old_before + 1 == old_lines.len() {
-                        if !old.ends_with('\n') {
+                    let old_is_final = old_before + 1 == old_lines.len();
+                    let new_is_final = new_before + 1 == new_lines.len();
+                    if old_is_final && new_is_final && !old.ends_with('\n') && !new.ends_with('\n') {
+                        output.push("\\ No newline at end of file".to_owned());
+                    } else {
+                        if old_is_final && !old.ends_with('\n') {
                             output.push("\\ No newline at end of file".to_owned());
                         }
-                        if !new.ends_with('\n') {
+                        if new_is_final && !new.ends_with('\n') {
                             output.push("\\ No newline at end of file".to_owned());
                         }
                     }
@@ -977,7 +981,7 @@ fn diff_operations<'a>(old: &'a [&'a str], new: &'a [&'a str]) -> Vec<(char, &'a
 
     // Bounded fallback: keep exact common prefix/suffix and replace only the
     // middle. This may be less compact, but never truncates the review.
-    let mut prefix = old
+    let prefix = old
         .iter()
         .zip(new)
         .take_while(|(left, right)| left == right)
@@ -1002,15 +1006,6 @@ fn diff_operations<'a>(old: &'a [&'a str], new: &'a [&'a str]) -> Vec<(char, &'a
     }
     for offset in 0..suffix {
         operations.push((' ', old[old_middle_end + offset]));
-    }
-    // A final-newline-only difference must still be visible in the fallback.
-    if prefix == old.len()
-        && prefix == new.len()
-        && old.last() == new.last()
-        && !old.is_empty()
-    {
-        prefix = prefix.saturating_sub(1);
-        let _ = prefix;
     }
     operations
 }
