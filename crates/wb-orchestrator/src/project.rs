@@ -87,7 +87,7 @@ fn classify_project(file_count: usize, estimated_bytes: u64) -> ProjectProfile {
         skill_budget_percent,
         recommended_roles,
         strategy,
-    ) = if file_count <= 40 && estimated_bytes <= 1 * 1024 * 1024 {
+    ) = if file_count <= 40 && estimated_bytes <= 1024 * 1024 {
         (
             ProjectScale::Tiny,
             180,
