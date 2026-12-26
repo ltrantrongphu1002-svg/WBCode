@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, ensure};
 use project::{ProjectSnapshot, collect_project_snapshot as collect_snapshot};
+pub use project::{ProjectProfile, ProjectScale};
 pub use wb_agent::{AgentResult, AgentRole};
 use wb_agent::{AgentTeam, MAX_CODE_AGENTS};
 pub use wb_index::RustIndex;
@@ -22,7 +23,7 @@ pub use wb_tools::{
 /// Workflow limits for the local single-model coding team.
 #[derive(Debug, Clone)]
 pub struct CodeWorkflowOptions {
-    /// Number of roles to run, between one and five.
+    /// Number of roles to run. Zero selects the project-size recommendation; 1-5 is explicit.
     pub agent_count: usize,
     /// New-token cap for each role, not for the whole workflow.
     pub max_tokens_per_agent: u32,
@@ -31,7 +32,7 @@ pub struct CodeWorkflowOptions {
 impl Default for CodeWorkflowOptions {
     fn default() -> Self {
         Self {
-            agent_count: MAX_CODE_AGENTS,
+            agent_count: 0,
             max_tokens_per_agent: 1_024,
         }
     }
@@ -40,8 +41,8 @@ impl Default for CodeWorkflowOptions {
 impl CodeWorkflowOptions {
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            (1..=MAX_CODE_AGENTS).contains(&self.agent_count),
-            "agent count must be between 1 and {MAX_CODE_AGENTS}"
+            self.agent_count == 0 || (1..=MAX_CODE_AGENTS).contains(&self.agent_count),
+            "agent count must be auto (0) or between 1 and {MAX_CODE_AGENTS}"
         );
         ensure!(
             (64..=32_768).contains(&self.max_tokens_per_agent),
@@ -72,6 +73,8 @@ pub struct ProjectContext {
     pub skill_context: String,
     /// Number of skills included in the current context.
     pub skills_loaded: usize,
+    /// Adaptive scan/context strategy selected from repository scale.
+    pub project_profile: ProjectProfile,
 }
 
 /// Build one bounded, read-only project context for chat or coding tasks.
@@ -115,10 +118,21 @@ where
     );
     let source_budget = context_tokens.clamp(1_024, 32 * 1024);
     let snapshot: ProjectContext = collect_snapshot(project_root.as_ref(), source_budget)?.into();
-    let team = AgentTeam::up_to(options.agent_count)?;
+    let effective_agent_count = if options.agent_count == 0 {
+        snapshot.project_profile.recommended_roles
+    } else {
+        options.agent_count
+    };
+    let team = AgentTeam::up_to(effective_agent_count)?;
     let mut agent_generation = generation.clone();
     agent_generation.max_tokens = options.max_tokens_per_agent;
-    let mut agent_context = snapshot.content.clone();
+    let mut agent_context = format!(
+        "PROJECT SCALE: {:?} | discovered files: {} | strategy: {}\n\n{}",
+        snapshot.project_profile.scale,
+        snapshot.project_profile.discovered_files,
+        snapshot.project_profile.context_strategy,
+        snapshot.content
+    );
     let symbol_context = snapshot
         .rust_index
         .format_compact((context_tokens / 32).clamp(32, 128));
@@ -227,6 +241,8 @@ RUST AST SYMBOL INDEX
 
 PROJECT SNAPSHOT
 Snapshot root: {root}
+Project scale: {scale}
+Discovery profile: {strategy}
 Included files: {files}
 Snapshot truncated: {truncated}
 {source}
@@ -243,6 +259,8 @@ Return the JSON object now.
         root = snapshot.root.display(),
         symbol_index = symbol_index,
         files = snapshot.files_included,
+        scale = format!("{:?}", snapshot.project_profile.scale),
+        strategy = snapshot.project_profile.context_strategy,
         truncated = snapshot.truncated,
         source = snapshot.content,
         skills = snapshot.skill_context,
@@ -292,8 +310,10 @@ impl From<ProjectSnapshot> for ProjectContext {
             content: snapshot.content,
             rust_index: snapshot.rust_index,
             file_snapshots: snapshot.file_snapshots,
+            project_profile: snapshot.project_profile,
             skill_context: snapshot.skill_context,
             skills_loaded: snapshot.skills_loaded,
+            project_profile: snapshot.project_profile,
         }
     }
 }

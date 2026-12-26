@@ -4,12 +4,14 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+
 use anyhow::{Context, Result, ensure};
 use wb_index::RustIndex;
 use wb_skills::SkillStore;
 use wb_tools::{FileSnapshot, is_protected_path};
 
-const MAX_FILES: usize = 80;
+const MAX_FILES: usize = 180;
 const MAX_DISCOVERED_FILES: usize = 2_000;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_FILE_CHARS: usize = 12_000;
@@ -56,6 +58,64 @@ const INCLUDED_EXTENSIONS: &[&str] = &[
     "scss", "vue", "svelte",
 ];
 
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectScale {
+    Tiny,
+    Small,
+    Medium,
+    Large,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectProfile {
+    pub scale: ProjectScale,
+    pub discovered_files: usize,
+    pub estimated_source_bytes: u64,
+    pub max_files: usize,
+    pub source_budget_percent: u8,
+    pub skill_budget_percent: u8,
+    pub recommended_roles: usize,
+    pub context_strategy: &'static str,
+}
+
+fn classify_project(file_count: usize, estimated_bytes: u64) -> ProjectProfile {
+    let (scale, max_files, source_budget_percent, skill_budget_percent, recommended_roles, strategy) =
+        if file_count <= 40 && estimated_bytes <= 1 * 1024 * 1024 {
+            (
+                ProjectScale::Tiny, 180, 78, 12, 2,
+                "Read nearly all source and tests; keep the complete local picture.",
+            )
+        } else if file_count <= 250 && estimated_bytes <= 16 * 1024 * 1024 {
+            (
+                ProjectScale::Small, 140, 72, 15, 3,
+                "Broad module scan, dependency manifests, and focused API map.",
+            )
+        } else if file_count <= 1_000 && estimated_bytes <= 128 * 1024 * 1024 {
+            (
+                ProjectScale::Medium, 96, 65, 15, 4,
+                "Priority modules plus symbol index; avoid dumping generated or low-value files.",
+            )
+        } else {
+            (
+                ProjectScale::Large, 64, 55, 10, 5,
+                "Manifest-first, module/symbol map, then targeted source slices for large repositories.",
+            )
+        };
+
+    ProjectProfile {
+        scale,
+        discovered_files: file_count,
+        estimated_source_bytes: estimated_bytes,
+        max_files,
+        source_budget_percent,
+        skill_budget_percent,
+        recommended_roles,
+        context_strategy: strategy,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ProjectSnapshot {
     pub root: PathBuf,
@@ -67,6 +127,7 @@ pub(crate) struct ProjectSnapshot {
     pub file_snapshots: Vec<FileSnapshot>,
     pub skill_context: String,
     pub skills_loaded: usize,
+    pub project_profile: ProjectProfile,
 }
 
 struct Collector {
@@ -136,15 +197,31 @@ pub(crate) fn collect_project_snapshot(
         truncated: false,
     };
     collector.walk(&canonical_root, 0)?;
+    let discovered_files = collector.files.len();
+    let estimated_source_bytes = collector
+        .files
+        .iter()
+        .filter_map(|path| fs::metadata(path).ok())
+        .map(|metadata| metadata.len())
+        .fold(0u64, u64::saturating_add);
+    let project_profile = classify_project(discovered_files, estimated_source_bytes);
+
     collector.files.sort_by(|left, right| {
         file_priority(left, &canonical_root)
             .cmp(&file_priority(right, &canonical_root))
             .then_with(|| left.cmp(right))
     });
-    if collector.files.len() > MAX_FILES {
-        collector.files.truncate(MAX_FILES);
+    if collector.files.len() > project_profile.max_files {
+        collector.files.truncate(project_profile.max_files);
         collector.truncated = true;
     }
+
+    let source_budget_bytes = max_total_bytes
+        .saturating_mul(project_profile.source_budget_percent as usize)
+        / 100;
+    let skill_budget_bytes = max_total_bytes
+        .saturating_mul(project_profile.skill_budget_percent as usize)
+        / 100;
 
     let mut content = String::new();
     let mut bytes_included = 0usize;
@@ -190,13 +267,18 @@ pub(crate) fn collect_project_snapshot(
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
+        let rust_index_budget = if project_profile.scale == ProjectScale::Large {
+            MAX_RUST_INDEX_BYTES.saturating_mul(2)
+        } else {
+            MAX_RUST_INDEX_BYTES
+        };
         if path.extension().and_then(|extension| extension.to_str()) == Some("rs")
-            && rust_index_bytes.saturating_add(source.len()) <= MAX_RUST_INDEX_BYTES
+            && rust_index_bytes.saturating_add(source.len()) <= rust_index_budget
         {
             rust_index.index_file(relative.clone(), &source);
             rust_index_bytes = rust_index_bytes.saturating_add(source.len());
         }
-        let remaining = max_total_bytes.saturating_sub(bytes_included);
+        let remaining = source_budget_bytes.saturating_sub(bytes_included);
         if remaining < 128 {
             collector.truncated = true;
             break;
@@ -250,13 +332,13 @@ pub(crate) fn collect_project_snapshot(
         bytes_included = bytes_included.saturating_add(separator_len + excerpt.len());
         files_included += 1;
 
-        if bytes_included >= max_total_bytes {
+        if bytes_included >= source_budget_bytes {
             collector.truncated = true;
             break;
         }
     }
 
-    let skill_budget = (max_total_bytes / 4).clamp(512, MAX_SKILL_CONTEXT_BYTES);
+    let skill_budget = skill_budget_bytes.clamp(0, MAX_SKILL_CONTEXT_BYTES);
     let (skill_context, skills_loaded) = collect_skill_context(&canonical_root, skill_budget)?;
 
     Ok(ProjectSnapshot {
@@ -269,6 +351,7 @@ pub(crate) fn collect_project_snapshot(
         file_snapshots,
         skill_context,
         skills_loaded,
+        project_profile,
     })
 }
 
@@ -377,6 +460,28 @@ mod tests {
             .expect("clock should be valid")
             .as_nanos();
         std::env::temp_dir().join(format!("wb-code-snapshot-{}-{nonce}", std::process::id()))
+    }
+
+
+    #[test]
+    fn project_profiles_scale_context_strategy_and_role_count() {
+        let tiny = classify_project(18, 512 * 1024);
+        assert_eq!(tiny.scale, ProjectScale::Tiny);
+        assert_eq!(tiny.recommended_roles, 2);
+        assert_eq!(tiny.source_budget_percent, 78);
+
+        let small = classify_project(180, 8 * 1024 * 1024);
+        assert_eq!(small.scale, ProjectScale::Small);
+        assert_eq!(small.recommended_roles, 3);
+
+        let medium = classify_project(700, 70 * 1024 * 1024);
+        assert_eq!(medium.scale, ProjectScale::Medium);
+        assert_eq!(medium.recommended_roles, 4);
+
+        let large = classify_project(1_500, 400 * 1024 * 1024);
+        assert_eq!(large.scale, ProjectScale::Large);
+        assert_eq!(large.max_files, 64);
+        assert_eq!(large.recommended_roles, 5);
     }
 
     #[test]
