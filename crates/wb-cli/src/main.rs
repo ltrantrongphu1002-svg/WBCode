@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -64,7 +65,11 @@ enum Commands {
         #[arg(long)]
         prompt: String,
 
-        /// Context window in tokens. Zero uses the GGUF model's full training context.
+        /// Optional Jinja chat-template file overriding the GGUF metadata.
+        #[arg(long, value_name = "FILE")]
+        chat_template: Option<PathBuf>,
+
+        /// Context window in tokens. Zero selects the largest context that fits RAM.
         #[arg(long, default_value_t = 0)]
         context_tokens: u32,
 
@@ -122,11 +127,15 @@ enum Commands {
         #[arg(long)]
         edit: bool,
 
+        /// Optional Jinja chat-template file overriding the GGUF metadata.
+        #[arg(long, value_name = "FILE")]
+        chat_template: Option<PathBuf>,
+
         /// Maximum new tokens used for the structured edit plan.
         #[arg(long, default_value_t = 2048)]
         edit_plan_max_tokens: u32,
 
-        /// Context window in tokens. Zero uses the GGUF model's full training context.
+        /// Context window in tokens. Zero selects the largest context that fits RAM.
         #[arg(long, default_value_t = 0)]
         context_tokens: u32,
 
@@ -288,6 +297,7 @@ fn run() -> Result<()> {
         Commands::Run {
             model,
             prompt,
+            chat_template,
             context_tokens,
             max_tokens,
             memory_budget_mib,
@@ -305,6 +315,7 @@ fn run() -> Result<()> {
                 memory_budget_bytes: memory_budget_mib
                     .checked_mul(MIB)
                     .context("memory budget in MiB is too large")?,
+                chat_template: load_chat_template(chat_template)?,
             },
             GenerationOptions {
                 max_tokens,
@@ -321,6 +332,7 @@ fn run() -> Result<()> {
             agents,
             agent_max_tokens,
             edit,
+            chat_template,
             edit_plan_max_tokens,
             context_tokens,
             memory_budget_mib,
@@ -372,6 +384,28 @@ fn run() -> Result<()> {
             }
         },
     }
+}
+
+fn load_chat_template(path: Option<PathBuf>) -> Result<Option<String>> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let metadata = fs::metadata(&path)
+        .with_context(|| format!("cannot inspect chat template {}", path.display()))?;
+    anyhow::ensure!(metadata.is_file(), "chat template path must be a regular file");
+    const MAX_TEMPLATE_BYTES: u64 = 256 * 1024;
+    anyhow::ensure!(
+        metadata.len() <= MAX_TEMPLATE_BYTES,
+        "chat template exceeds the 256 KiB safety limit"
+    );
+    let template = fs::read_to_string(&path)
+        .with_context(|| format!("chat template {} must be valid UTF-8", path.display()))?;
+    anyhow::ensure!(!template.trim().is_empty(), "chat template file is empty");
+    anyhow::ensure!(
+        !template.contains('\0'),
+        "chat template must not contain NUL bytes"
+    );
+    Ok(Some(template))
 }
 
 fn print_skill_scan_report(report: &wb_skills::SkillScanReport) {
