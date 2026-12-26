@@ -5,7 +5,7 @@
 **Main tại thời điểm audit:** `21e8ed92b7f601f66e80923b2942a0d41507a81a`  
 **Trạng thái tổng:** Phase 0 — đang thực hiện; chưa phase nào được chứng nhận hoàn tất ở nhánh hiện tại.
 
-> Trạng thái chỉ được chuyển sang hoàn tất sau khi mã và test tương ứng đã chạy xanh. Test unit không nạp GGUF không chứng minh inference thật hoạt động. Nếu thiếu model hoặc nền tảng kiểm thử, ghi **CHƯA KIỂM CHỨNG**.
+> Ký hiệu: `[ ]` chưa làm; `[~]` đã có thay đổi trong branch nhưng chưa được xác nhận bởi full quality gate; `[x]` đã có bằng chứng kiểm thử phù hợp. Test unit không nạp GGUF không chứng minh inference thật hoạt động. Nếu thiếu model hoặc nền tảng kiểm thử, ghi **CHƯA KIỂM CHỨNG**.
 
 ## Bất biến bắt buộc
 
@@ -22,32 +22,32 @@
 ## Phase 0 — Chạy đúng (đang thực hiện)
 
 ### P0 — xác nhận và sửa lỗi blocker
-- [ ] UTF-8 streaming: reserve đủ dung lượng cho từng chunk và flush; byte invalid/incomplete phải được thay U+FFFD, không hủy cả completion.
-- [ ] Regression test UTF-8 tiếng Việt + emoji bị chia qua nhiều token; test invalid sequence và flush tail.
-- [ ] Chat template: dùng template GGUF metadata; có override `--chat-template`; system/user tách riêng; xác minh BOS chỉ một lần.
-- [ ] User/source content được tokenize ở chế độ plaintext để chuỗi special-token trong repo không trở thành control token.
-- [ ] Edit preview: unified diff theo hunk; diff dài phải được phân trang đầy đủ; không cho APPLY khi chưa hiển thị đủ.
-- [ ] Lọc ANSI, C0/C1 control và bidi control khi in dữ liệu không tin cậy ra terminal.
-- [ ] Auto context: chọn context tối đa <= training context nhưng phải vừa memory budget và RAM còn lại; context tường minh tiếp tục được kiểm tra.
-- [ ] CI: bỏ `cargo generate-lockfile`, bỏ commit/push lockfile tự động và artifact lock không cần thiết; permissions tối thiểu read; pin action bằng commit SHA.
-- [ ] Sửa lỗi Clippy đã quan sát trong `wb-search` trước khi dùng CI xanh làm gate.
+- [~] UTF-8 streaming: reserve đủ dung lượng cho từng chunk và flush; byte invalid/incomplete thay bằng U+FFFD; regression test đã thêm, chờ full CI.
+- [~] Regression test tiếng Việt + emoji chia qua token, invalid sequence và flush tail đã thêm; chờ CI.
+- [~] Chat template GGUF metadata + `--chat-template FILE`; CLI, agent, edit planner, GUI tách system/user; API áp dụng BOS một lần; chờ compile/CI và model thật.
+- [~] Chat template tokenize user/source span ở chế độ plaintext; test serialization chuỗi special-token đã thêm, chờ integration/CI.
+- [~] Preview thay bằng unified diff hunk và phân trang 60 dòng; q hủy review trước APPLY; regression test thay đổi dòng 150 đã thêm, chờ CI.
+- [~] Sanitizer cho ANSI/C0/C1/bidi trong output model, skill, search và diff; test đã thêm, chờ CI và rà soát thêm các output path.
+- [~] Auto context binary-search context lớn nhất trong training limit vừa budget/RAM sau load; helper có test; cooperative estimate, chưa phải hard limit.
+- [~] CI đã chuyển read-only, bỏ regenerate/commit/push lockfile, pin action SHA; lockfile được đồng bộ thủ công; chờ full quality workflow xanh.
+- [~] Hai Clippy warning ban đầu trong `wb-search` đã sửa; full Clippy ở head mới chưa chạy tới.
 
 ### P0 — kiểm chứng kiến trúc inference
-- [ ] Tách inference sau trait nhỏ để agent loop test được bằng backend giả, không phụ thuộc model.
-- [ ] Test agent workflow với backend giả cho 1–5 role, lỗi giữa chừng, callback/stream.
-- [ ] Integration test model thật chỉ bật khi có `WB_TEST_MODEL`; không tải model trong CI.
-- [ ] `cargo fmt`, single-model check, Clippy, workspace tests, cargo audit và smoke/GUI checks xanh.
-- [ ] Chạy `wb run` và `wb code --edit` với model thật nếu có; thiếu model: **CHƯA KIỂM CHỨNG**.
+- [~] Có `ChatBackend` object-safe; `LocalModel` là backend production duy nhất; agent loop phụ thuộc trait, fake backend tests đã thêm.
+- [~] Fake backend tests cho 3 role tuần tự, handoff, stream, backend error và callback error đã thêm; full CI pending.
+- [~] Đã thêm opt-in integration test `WB_TEST_MODEL` (và `WB_TEST_CHAT_TEMPLATE` override); chưa chạy vì chưa có model được cung cấp.
+- [ ] Chưa đạt: các workflow mới nhất trước commit docs dừng tại rustfmt; cần một full CI xanh trên head ổn định.
+- [ ] **CHƯA KIỂM CHỨNG** — chưa có GGUF model được cung cấp trong môi trường.
 
 **Ghi chú audit ban đầu**
-- Source `wb-llm` hiện gọi `decode_to_string` với `String::new()`; kiểm tra `OutputFull` và lỗi UTF-8 có thể làm dừng generation. Chưa chạy model thật ở lần audit này.
-- `generate` hiện tokenize raw prompt bằng `AddBos::Always`; chưa dùng chat template. User/source content và control-token boundary cần tách đúng.
-- `print_prepared_diff` hiện in old/new content tuần tự với giới hạn chung; không phải unified diff và có thể che mất thay đổi trong file dài.
-- Auto context hiện đặt bằng `n_ctx_train`, trong khi ước lượng KV cache được tính sau đó; chưa chọn context theo budget.
-- CI hiện cấp `contents: write`, chạy `cargo generate-lockfile`, upload và tự commit/push lockfile. Cần chuyển thành build tái lập, quyền read.
-- Run #51940601277 ở head bắt đầu: Clippy fail (unused binding và filter/next_back lint trong `wb-search`). Các bước sau lint chưa được chứng minh xanh trên head này.
+- Audit baseline: `decode_to_string` từng được gọi với String rỗng; fix/regression test nằm trong commit `c153083`, chờ full CI.
+- Audit baseline: raw prompt từng được tokenize trực tiếp; chat template và tách trust boundary đã thêm sau audit, chờ compile/CI.
+- Audit baseline: diff cũ giới hạn 120 dòng; đã thay bằng unified diff hunk + paging và test cuối file, chờ CI.
+- Audit baseline: auto context từng dùng thẳng `n_ctx_train`; giờ có binary search theo estimate/budget, chưa được benchmark trên model thật.
+- Audit baseline: CI từng có quyền ghi và tự sửa lockfile; workflow hiện read-only, actions SHA pinned; lockfile đã được đồng bộ thủ công.
+- Workflow #51946808408 ở head `7796cbd` dừng tại `cargo fmt --check`; log báo các diff rustfmt, chưa chạy Clippy/test ở head đó. Sau đó đã áp dụng formatting fixes, nhưng chưa có full quality pass trên head mới nhất.
 - Đã đọc README và ADR 0001–0006. Các crate memory/safety/MCP/browser/eval/TUI còn scaffold; chưa được coi là implement xong.
-- Không thêm dependency cho chat template: đã xác định llama-cpp-4 0.9.0 có API chat-template trong dependency hiện hữu; vẫn cần đối chiếu docs/source API chính xác ngay trước khi code.
+- Chat template: không thêm llama dependency; API `ChatTemplates` của llama-cpp-4 0.9.0 được dùng; compile và model interoperability vẫn cần CI/model test.
 
 ## Phase 1 — Hiệu năng có số đo (chỉ bắt đầu khi Phase 0 xanh)
 
@@ -116,5 +116,6 @@
 - [ ] `wb doctor` gợi ý context/profile theo benchmark thật, không heuristic không đo.
 
 ## Lịch sử thay đổi
+- [~] Phase 0 commits: `c153083` (UTF-8/auto context), `9a186cc` (CI lockfile/permissions), `6f85a67`–`b1ad557` (chat template and CLI override), `d762c5d`/`01cea89`/`8401fcc` (prompt separation), `7796cbd` (diff/sanitizer), `d15ccba`/`e3be688`/`437d3c4` (inference trait/fake backend). All still require full CI validation.
 - [x] Audit bắt đầu trên PR #10 tại head `9326efd`; đọc README và ADR 0001–0006, xem xét các luồng inference, agent, project snapshot, CLI edit preview, workspace tools, search/skills và GUI worker.
-- [ ] Commit mở đầu: thêm `AGENTS.md` và roadmap này.
+- [x] Commit mở đầu: `32269b6` thêm `AGENTS.md` và roadmap.
