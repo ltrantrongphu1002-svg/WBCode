@@ -380,7 +380,7 @@ fn run() -> Result<()> {
             ConfigAction::Init { force } => {
                 let path = cli.config.unwrap_or_else(|| PathBuf::from("wb.toml"));
                 AppConfig::default().save_to(&path, force)?;
-                println!("Đã tạo cấu hình tại: {}", path.display());
+                println!("Đã tạo cấu hình tại: {}", sanitize_terminal_field(&path.display().to_string()));
                 Ok(())
             }
         },
@@ -522,7 +522,7 @@ fn run_skill_action(action: SkillAction) -> Result<()> {
             let store = SkillStore::for_project(project)?;
             let skills = store.list()?;
             if skills.is_empty() {
-                println!("Chưa có skill nào trong {}", store.root().display());
+                println!("Chưa có skill nào trong {}", sanitize_terminal_field(&store.root().display().to_string()));
             }
             for skill in skills {
                 println!(
@@ -557,8 +557,8 @@ fn run_skill_action(action: SkillAction) -> Result<()> {
             print_skill_scan_report(&installed.report);
             println!(
                 "Đã cài skill '{}' vào {}",
-                installed.metadata.name,
-                store.root().display()
+                sanitize_terminal_field(&installed.metadata.name),
+                sanitize_terminal_field(&store.root().display().to_string())
             );
             println!("Scripts và tài nguyên được lưu dưới dạng dữ liệu, không tự chạy.");
             Ok(())
@@ -607,7 +607,10 @@ fn run_code_task(
         "Coding team: tối đa {} agent logic, dùng chung một model; mỗi agent tối đa {} tokens.",
         workflow_options.agent_count, workflow_options.max_tokens_per_agent
     );
-    eprintln!("Đang quét source read-only: {}", project.display());
+    eprintln!(
+        "Đang quét source read-only: {}",
+        sanitize_terminal_field(&project.display().to_string())
+    );
 
     let stdout = std::io::stdout();
     let mut output = stdout.lock();
@@ -929,7 +932,10 @@ fn run_inference(
     runtime_options: RuntimeOptions,
     generation_options: GenerationOptions,
 ) -> Result<()> {
-    eprintln!("Đang nạp mô hình GGUF trên CPU: {}", model_path.display());
+    eprintln!(
+        "Đang nạp mô hình GGUF trên CPU: {}",
+        sanitize_terminal_field(&model_path.display().to_string())
+    );
     let mut model = LocalModel::load(&model_path, runtime_options)?;
     let info = model.info();
 
@@ -1045,7 +1051,7 @@ fn show_config(loaded: &LoadedConfig) -> Result<()> {
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "mặc định tích hợp sẵn".to_owned());
 
-    println!("Nguồn cấu hình: {source}");
+    println!("Nguồn cấu hình: {}", sanitize_terminal_field(&source));
     print!("{}", loaded.config.to_toml()?);
     Ok(())
 }
@@ -1183,7 +1189,7 @@ fn print_doctor_report(report: &DoctorReport) {
         None => {
             println!("RAM: không thể đọc thông tin hệ thống");
             if let Some(error) = &report.memory_error {
-                println!("Lý do: {error}");
+                println!("Lý do: {}", sanitize_terminal_field(error));
             }
         }
     }
@@ -1192,7 +1198,7 @@ fn print_doctor_report(report: &DoctorReport) {
         .config_file
         .as_deref()
         .unwrap_or("mặc định tích hợp sẵn");
-    println!("Cấu hình: {config_source}");
+    println!("Cấu hình: {}", sanitize_terminal_field(&config_source));
     println!("Profile hiện tại: {}", report.active_profile.as_str());
     println!("Profile gợi ý: {}", report.suggested_profile.as_str());
     println!("Cơ sở gợi ý: {}", report.suggestion_reason);
