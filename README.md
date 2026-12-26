@@ -62,7 +62,7 @@ cargo run -p wb-cli -- search --help
 cargo run -p wb-cli -- index --help
 ```
 
-Run the one local GGUF model on CPU (download model weights separately and review their license):
+Run the one local GGUF model on CPU (obtain model weights separately and review their license):
 
 ```sh
 cargo run --release -p wb-cli -- run \
@@ -72,6 +72,8 @@ cargo run --release -p wb-cli -- run \
   --max-tokens 0 \
   --memory-budget-mib 0
 ```
+
+WB Code uses the chat template stored in GGUF metadata by default. If the model does not include usable chat-template metadata, provide a reviewed local Jinja template with `--chat-template ./templates/chat.jinja` (supported by both `run` and `code`). The template file is read locally, must be UTF-8, non-empty and at most 256 KiB. System policy and user/project content are passed as separate messages; user/source spans are tokenized as plaintext so strings such as `<|im_start|>` inside repository files do not become control tokens. The rendered conversation adds BOS exactly once.
 
 
 Run the code-focused five-role workflow against the current project:
@@ -106,7 +108,7 @@ The five roles are Architect/Planner, Codebase Analyst, Implementer, Adversarial
 The --agents option accepts 1 through 5. The --agent-max-tokens option caps output separately for each role to prevent the team from consuming the whole context window in every pass. The model weights are loaded once; per-completion inference contexts are temporary runtime state associated with that same model.
 
 The runtime streams decoded UTF-8 chunks to stdout and prints context/RAM/token metrics to stderr. A zero setting means automatic maximum for the selected model and machine:
-- `--context-tokens 0`: use the context length recorded in the GGUF model's training metadata.
+- `--context-tokens 0`: automatically select the largest context not exceeding the GGUF training limit that fits the cooperative process-memory budget and RAM still available after model load. This is an estimate, not a hard OS memory limit.
 - `--max-tokens 0`: generate until the model emits EOS or the remaining context is exhausted.
 - `--memory-budget-mib 0`: use currently available system/container memory while keeping 1 GiB of headroom for the OS and other processes.
 
@@ -197,7 +199,7 @@ Configuration lookup order is: explicit `--config` path, `./wb.toml`, the operat
 
 `wb doctor` reads RAM information through `sysinfo`. On Linux it also considers the root cgroup memory limit when available, so a container limit is not hidden by a larger host total.
 
-The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds a preflight estimate based on GGUF file size, model dimensions, an estimated F16 KV cache, a native-runtime reserve, and current process/system memory. In auto mode it chooses the model's trained context length and uses currently available RAM minus 1 GiB of system headroom. It samples process RSS during generation and stops after a sample exceeds the configured budget. This is a **cooperative guard, not an operating-system hard cap**: native allocation spikes can happen between samples, memory mapping changes residency, and non-standard model architectures may differ from the estimate.
+The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds a preflight estimate based on GGUF file size, model dimensions, an estimated F16 KV cache, a native-runtime reserve, and current process/system memory. In auto mode, the runtime binary-searches for the largest context not exceeding the model's training context whose estimated KV cache and runtime reserve fit both the cooperative process budget and RAM available after the model is loaded. The automatic budget preserves 1 GiB of system headroom. It samples process RSS during generation and stops after a sample exceeds the configured budget. This is a **cooperative guard, not an operating-system hard cap**: native allocation spikes can happen between samples, memory mapping changes residency, and non-standard model architectures may differ from the estimate.
 
 ## Workspace layout
 
@@ -236,7 +238,7 @@ cargo test --locked --workspace
 cargo audit
 ```
 
-The repository commits `Cargo.lock` so local builds and CI use the same resolved dependency graph. Use `cargo update` only when intentionally refreshing dependencies, review the lockfile diff, and run the full quality checks before committing. CI uses `--locked` for build, test, and smoke-test commands to detect an out-of-date lockfile.
+The repository commits `Cargo.lock` so local builds and CI use the same resolved dependency graph. Use `cargo update` only when intentionally refreshing dependencies, review the lockfile diff, and run the full quality checks before committing. CI uses read-only repository permissions, actions pinned to immutable commit SHAs, and `--locked` for build, test, and smoke-test commands; it never regenerates or pushes the lockfile. The opt-in real-model integration smoke test runs when `WB_TEST_MODEL` points to an existing local GGUF file. Set `WB_TEST_CHAT_TEMPLATE` to a local UTF-8 Jinja file only when that model lacks chat-template metadata. Tests never download model weights.
 
 ## Current limitations
 
