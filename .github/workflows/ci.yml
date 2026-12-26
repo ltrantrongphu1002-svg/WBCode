@@ -39,7 +39,7 @@ jobs:
           components: clippy, rustfmt
 
       - name: Verify committed dependency lockfile
-        run: cargo metadata --locked --format-version 1 --no-deps >/dev/null
+        run: cargo metadata --locked --format-version 1 >/dev/null
 
       - name: Check formatting
         run: cargo fmt --all -- --check
