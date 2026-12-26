@@ -140,15 +140,11 @@ impl AgentTeam {
                 build_messages(*role, task, project_context, &handoff);
             let mut output = String::new();
 
-            let stats = model.generate_chat(
-                &system_prompt,
-                &user_prompt,
-                generation.clone(),
-                |chunk| {
+            let stats =
+                model.generate_chat(&system_prompt, &user_prompt, generation.clone(), |chunk| {
                     output.push_str(chunk);
                     on_chunk(*role, chunk)
-                },
-            )?;
+                })?;
 
             results.push(AgentResult {
                 role: *role,
