@@ -899,7 +899,8 @@ fn unified_diff_lines(path: &str, old: &str, new: &str) -> Vec<String> {
                     output.push(format!(" {}", sanitize_terminal_text(line)));
                     let old_is_final = old_before + 1 == old_lines.len();
                     let new_is_final = new_before + 1 == new_lines.len();
-                    if old_is_final && new_is_final && !old.ends_with('\n') && !new.ends_with('\n') {
+                    if old_is_final && new_is_final && !old.ends_with('\n') && !new.ends_with('\n')
+                    {
                         output.push("\\ No newline at end of file".to_owned());
                     } else {
                         if old_is_final && !old.ends_with('\n') {
@@ -1189,9 +1190,7 @@ mod terminal_tests {
             .replace("line-35\n", "changed-35\n");
         let diff = unified_diff_lines("src/main.rs", &old, &new);
         assert_eq!(
-            diff.iter()
-                .filter(|line| line.starts_with("@@ -"))
-                .count(),
+            diff.iter().filter(|line| line.starts_with("@@ -")).count(),
             2
         );
     }
