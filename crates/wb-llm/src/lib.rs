@@ -101,6 +101,25 @@ impl GenerationOptions {
     }
 }
 
+/// Object-safe inference boundary used by agent workflows and fake-backend tests.
+///
+/// Implementations must preserve the single-model rule: a production backend
+/// delegates to the one loaded LocalModel instance; test backends may return
+/// deterministic output without initializing llama.cpp.
+pub trait ChatBackend {
+    /// Effective context size available to one completion.
+    fn context_tokens(&self) -> u32;
+
+    /// Generate a chat response and stream text through a borrowed callback.
+    fn generate_chat_stream(
+        &mut self,
+        system_prompt: &str,
+        user_prompt: &str,
+        generation: GenerationOptions,
+        on_chunk: &mut dyn FnMut(&str) -> Result<()>,
+    ) -> Result<GenerationStats>;
+}
+
 /// Loaded model and CPU backend.
 ///
 /// An inference context is created inside each `generate` call. This keeps its
@@ -355,7 +374,23 @@ impl LocalModel {
         }
     }
 
-    /// Tokenize and generate a completion, forwarding decoded UTF-8 chunks to
+    impl ChatBackend for LocalModel {
+    fn context_tokens(&self) -> u32 {
+        self.info().context_tokens
+    }
+
+    fn generate_chat_stream(
+        &mut self,
+        system_prompt: &str,
+        user_prompt: &str,
+        generation: GenerationOptions,
+        on_chunk: &mut dyn FnMut(&str) -> Result<()>,
+    ) -> Result<GenerationStats> {
+        self.generate_chat(system_prompt, user_prompt, generation, |chunk| on_chunk(chunk))
+    }
+}
+
+/// Tokenize and generate a completion, forwarding decoded UTF-8 chunks to
     /// on_chunk as soon as they are available.
     pub fn generate<F>(
         &mut self,
