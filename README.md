@@ -107,7 +107,7 @@ The five roles are Architect/Planner, Codebase Analyst, Implementer, Adversarial
 
 The --agents option accepts 1 through 5. The --agent-max-tokens option caps output separately for each role to prevent the team from consuming the whole context window in every pass. The model weights are loaded once; per-completion inference contexts are temporary runtime state associated with that same model.
 
-The runtime streams decoded UTF-8 chunks to stdout and prints context/RAM/token metrics to stderr. A zero setting means automatic maximum for the selected model and machine:
+The runtime streams decoded UTF-8 chunks to stdout and prints context/RAM/token metrics to stderr. It uses GGUF chat-template metadata automatically; `--chat-template FILE` can override it with a UTF-8 Jinja template (maximum 256 KiB). System policy and user/source content are passed as separate chat messages; the binding tokenizes template spans as control markup and untrusted input spans as plaintext, and adds BOS exactly once. A zero setting means automatic maximum for the selected model and machine:
 - `--context-tokens 0`: automatically select the largest context not exceeding the GGUF training limit that fits the cooperative process-memory budget and RAM still available after model load. This is an estimate, not a hard OS memory limit.
 - `--max-tokens 0`: generate until the model emits EOS or the remaining context is exhausted.
 - `--memory-budget-mib 0`: use currently available system/container memory while keeping 1 GiB of headroom for the OS and other processes.
