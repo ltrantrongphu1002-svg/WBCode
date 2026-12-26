@@ -570,7 +570,7 @@ fn excerpt_for(content: &str, terms: &[String]) -> String {
         .char_indices()
         .map(|(index, _)| index)
         .filter(|index| *index <= position)
-        .last()
+        .next_back()
         .unwrap_or(0);
     let mut excerpt: String = content[start..]
         .chars()
@@ -578,7 +578,7 @@ fn excerpt_for(content: &str, terms: &[String]) -> String {
         .collect::<String>()
         .replace('\n', " ");
     if start > 0 {
-        excerpt.insert_str(0, "…");
+        excerpt.insert(0, '…');
     }
     excerpt
 }
