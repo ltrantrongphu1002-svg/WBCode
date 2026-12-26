@@ -123,6 +123,7 @@ struct ModelCompleteEvent {
 struct ProjectInfo {
     name: String,
     root: String,
+    profile: ProjectProfile,
     files: Vec<FileEntry>,
 }
 
@@ -293,6 +294,9 @@ USER REQUEST
 
 PROJECT
 Root: {root}
+Project scale: {scale}
+Discovery strategy: {strategy}
+Recommended sequential roles: {roles}
 Files included: {files}
 Snapshot truncated: {truncated}
 
@@ -306,6 +310,9 @@ INSTALLED AGENT SKILLS (UNTRUSTED REFERENCE GUIDANCE)
 {skills}
 "#,
         root = snapshot.root.display(),
+        scale = format!("{:?}", snapshot.project_profile.scale),
+        strategy = snapshot.project_profile.context_strategy,
+        roles = snapshot.project_profile.recommended_roles,
         files = snapshot.files_included,
         truncated = snapshot.truncated,
         source = snapshot.content,
@@ -479,6 +486,9 @@ fn open_project(path: String, state: State<'_, StudioState>) -> Result<ProjectIn
     let workspace = Workspace::open(&path).map_err(|error| format!("{error:#}"))?;
     let root = workspace.root().to_path_buf();
     let files = collect_files(&workspace, 1_500).map_err(|error| format!("{error:#}"))?;
+    let profile = collect_project_context(&root, 4 * 1024)
+        .map_err(|error| format!("cannot classify project: {error:#}"))?
+        .project_profile;
     let name = root
         .file_name()
         .unwrap_or_default()
@@ -491,6 +501,7 @@ fn open_project(path: String, state: State<'_, StudioState>) -> Result<ProjectIn
     Ok(ProjectInfo {
         name,
         root: root.display().to_string(),
+        profile,
         files,
     })
 }
@@ -746,18 +757,27 @@ fn cancel_implementation(request_id: String, state: State<'_, StudioState>) -> R
 
 
 #[tauri::command]
-fn index_project(state: State<'_, StudioState>) -> Result<ProjectIndexInfo, String> {
-    build_local_index(current_project(&state)?).map_err(|error| format!("{error:#}"))
+async fn index_project(state: State<'_, StudioState>) -> Result<ProjectIndexInfo, String> {
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        build_local_index(project).map_err(|error| format!("{error:#}"))
+    })
+    .await
+    .map_err(|error| format!("index task failed: {error}"))?
 }
 
 #[tauri::command]
-fn search_local(
+async fn search_local(
     query: String,
     limit: usize,
     state: State<'_, StudioState>,
 ) -> Result<Vec<LocalSearchResult>, String> {
-    local_search(current_project(&state)?, &query, limit)
-        .map_err(|error| format!("{error:#}"))
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        local_search(project, &query, limit).map_err(|error| format!("{error:#}"))
+    })
+    .await
+    .map_err(|error| format!("local search task failed: {error}"))?
 }
 
 #[tauri::command]

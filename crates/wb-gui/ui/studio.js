@@ -9,7 +9,7 @@ function openDialog(){$("openDialog").showModal();}
 $("openProjectBtn").onclick=openDialog;$("sidebarOpenBtn").onclick=openDialog;$("heroOpenBtn").onclick=openDialog;
 $("heroSkillsBtn").onclick=()=>setView("skills");
 $("openForm").addEventListener("submit",async e=>{if(e.submitter&&e.submitter.value==="cancel")return;e.preventDefault();const path=$("projectPath").value.trim();if(path)await openProject(path);});
-async function openProject(path){if(!ready())return;status("Opening project…");try{const info=await invoke("open_project",{path});state.project=info;state.files=info.files;state.opened={};state.active=null;$("projectLabel").textContent=info.name;$("statusRoot").textContent=info.root;$("openDialog").close();renderExplorer();updateChatControls();welcome("Project opened. Select a source file.");status("Workspace ready");toast("Opened "+info.name);}catch(err){status("Open failed");toast(String(err),true);}}
+async function openProject(path){if(!ready())return;status("Opening project…");try{const info=await invoke("open_project",{path});state.project=info;state.files=info.files;state.opened={};state.active=null;$("projectLabel").textContent=info.name+" · "+info.profile.scale.toUpperCase()+" · "+info.profile.recommended_roles+" roles";$("statusRoot").textContent=info.root;$("openDialog").close();renderExplorer();updateChatControls();welcome("Project opened. Select a source file.");status("Workspace ready");toast("Opened "+info.name);}catch(err){status("Open failed");toast(String(err),true);}}
 function setView(view){state.view=view;document.querySelectorAll(".activity").forEach(b=>b.classList.toggle("active",b.dataset.view===view));const labels={explorer:"EXPLORER",search:"SEARCH",skills:"AGENT SKILLS",source:"SOURCE CONTROL"};$("sidebarTitle").textContent=labels[view]||"EXPLORER";if(view==="explorer")renderExplorer();else if(view==="skills")renderSkills();else if(view==="search")renderSearch();else renderSource();}
 document.querySelectorAll(".activity").forEach(b=>b.onclick=()=>setView(b.dataset.view));
 function icon(name){const ext=name.split(".").pop().toLowerCase();const icons={rs:"◈",js:"◉",ts:"◉",tsx:"◉",jsx:"◉",json:"{}",md:"M",html:"◇",css:"#",toml:"⚙",py:"●",yml:"⚙",yaml:"⚙"};return icons[ext]||"·";}
@@ -94,7 +94,78 @@ async function installSkill(){
 }
 async function readSkill(name){try{const body=await invoke("skills_read",{name:name});$("editorView").innerHTML='<div class="skill-detail"></div>';$("editorView").firstChild.textContent=body;$("breadcrumbs").textContent=".wb / skills / "+name+"/SKILL.md";$("tabs").innerHTML='<div class="editor-tab active">✧ '+esc(name)+'/SKILL.md</div>';$("saveBtn").disabled=true;state.active=null;}catch(err){toast(String(err),true);}}
 async function removeSkill(name){if(!confirm("Remove skill "+name+" from this project?"))return;try{await invoke("skills_remove",{name:name});toast("Removed "+name);await loadSkills();}catch(err){toast(String(err),true);}}
-function renderSearch(){$("sidebarContent").innerHTML='<div class="section-label">SEARCH FILES</div><input id="searchFilesInput" placeholder="Search file names…" style="width:100%;background:#11151c;border:1px solid #343b48;border-radius:5px;color:#e1e5ee;padding:8px"><div id="searchResults" class="empty-state">Search in the project tree.</div>';$("searchFilesInput").oninput=()=>{const q=$("searchFilesInput").value.toLowerCase();const found=state.files.filter(f=>!f.directory&&f.path.toLowerCase().includes(q)).slice(0,100);$("searchResults").innerHTML=found.map(f=>'<div class="tree-row" data-search="'+esc(f.path)+'">'+esc(f.path)+'</div>').join("")||"No matches";document.querySelectorAll("[data-search]").forEach(row=>row.onclick=()=>openFile(row.dataset.search));};}
+function renderSearch(){
+ if(!state.project){
+  $("sidebarContent").innerHTML='<div class="empty-state">Open a project to build its offline search index.</div>';
+  return;
+ }
+ $("sidebarContent").innerHTML='<div class="section-label">OFFLINE PROJECT INDEX</div><div class="search-controls"><input id="searchQuery" placeholder="Search symbols, APIs, files or docs…"><div class="search-button-row"><button id="localSearchBtn" class="button button-secondary">Search local</button><button id="rebuildIndexBtn" class="button button-quiet">Rebuild index</button></div><div class="section-label">SAFE WEB SEARCH</div><label class="offline-toggle"><input id="offlineSearchToggle" type="checkbox"> Offline: cached results only</label><button id="webSearchBtn" class="button button-primary">Search web</button></div><div id="searchStatus" class="search-status">Local search works without Wi-Fi. Web search requires a connection unless cached.</div><div id="searchResults" class="search-results"></div>';
+ $("localSearchBtn").onclick=runLocalSearch;
+ $("rebuildIndexBtn").onclick=rebuildLocalIndex;
+ $("webSearchBtn").onclick=runSafeWebSearch;
+ $("searchQuery").addEventListener("keydown",event=>{
+  if(event.key==="Enter"){event.preventDefault();runLocalSearch();}
+ });
+}
+function clearSearchResults(){const box=$("searchResults");box.replaceChildren();return box;}
+function addSearchSection(parent,title){
+ const heading=document.createElement("div");heading.className="section-label";heading.textContent=title;parent.appendChild(heading);return heading;
+}
+async function runLocalSearch(){
+ if(!ready())return;
+ const query=$("searchQuery").value.trim();if(!query){toast("Enter search terms first.",true);return;}
+ const statusNode=$("searchStatus");statusNode.textContent="Searching local index…";
+ const button=$("localSearchBtn");button.disabled=true;
+ try{
+  const results=await invoke("search_local",{query,limit:30});
+  const panel=clearSearchResults();addSearchSection(panel,"LOCAL RESULTS · "+results.length);
+  if(!results.length){const empty=document.createElement("p");empty.className="empty-state";empty.textContent="No local matches. Rebuild the index after adding or changing source files.";panel.appendChild(empty);}
+  results.forEach(result=>{
+   const card=document.createElement("div");card.className="local-search-result";
+   const title=document.createElement("button");title.className="search-result-path";title.textContent=result.path;
+   title.onclick=()=>openFile(result.path);
+   const excerpt=document.createElement("p");excerpt.textContent=result.excerpt;
+   const score=document.createElement("span");score.className="search-score";score.textContent="score "+result.score;
+   card.append(title,score,excerpt);panel.appendChild(card);
+  });
+  statusNode.textContent="Local search complete. This index is stored in the current project.";
+ }catch(error){statusNode.textContent=String(error);toast(String(error),true);}
+ finally{button.disabled=false;}
+}
+async function rebuildLocalIndex(){
+ if(!ready())return;
+ const button=$("rebuildIndexBtn");button.disabled=true;button.textContent="Indexing…";
+ $("searchStatus").textContent="Scanning bounded text/source files. Protected secret paths, symlinks and generated folders are skipped.";
+ try{
+  const info=await invoke("index_project");
+  $("searchStatus").textContent="Indexed "+info.documents+" documents · "+info.bytes_indexed.toLocaleString()+" bytes"+(info.truncated?" · limit reached":"")+". Stored locally; works offline.";
+  toast("Offline index rebuilt.");
+ }catch(error){$("searchStatus").textContent=String(error);toast(String(error),true);}
+ finally{button.disabled=false;button.textContent="Rebuild index";}
+}
+async function runSafeWebSearch(){
+ if(!ready())return;
+ const query=$("searchQuery").value.trim();if(!query){toast("Enter search terms first.",true);return;}
+ const offline=$("offlineSearchToggle").checked;
+ const button=$("webSearchBtn");button.disabled=true;button.textContent=offline?"Reading cache…":"Searching…";
+ $("searchStatus").textContent=offline?"Reading only cached web results; no network request will be made.":"Searching one HTTPS provider. Result pages are not fetched automatically.";
+ try{
+  const response=await invoke("search_web",{query,offline});
+  const panel=clearSearchResults();addSearchSection(panel,"WEB RESULTS · "+response.results.length);
+  response.results.forEach(result=>{
+   const card=document.createElement("div");card.className="web-search-result";
+   const title=document.createElement("b");title.textContent=result.title;
+   const snippet=document.createElement("p");snippet.textContent=result.snippet;
+   const url=document.createElement("code");url.textContent=result.url;
+   const copy=document.createElement("button");copy.className="button button-quiet";copy.textContent="Copy URL";
+   copy.onclick=()=>{if(navigator.clipboard?.writeText){navigator.clipboard.writeText(result.url).then(()=>toast("URL copied.")).catch(()=>toast("Clipboard unavailable.",true));}else toast("Clipboard API unavailable.",true);};
+   const source=document.createElement("span");source.className="search-score";source.textContent=result.source;
+   card.append(title,source,snippet,url,copy);panel.appendChild(card);
+  });
+  $("searchStatus").textContent="Status: "+response.status+" · cache: "+(response.from_cache?"yes":"no")+" · stale: "+(response.stale?"yes":"no")+". Review URLs yourself before opening them.";
+ }catch(error){$("searchStatus").textContent=String(error);toast(String(error),true);}
+ finally{button.disabled=false;button.textContent="Search web";}
+}
 function renderSource(){$("sidebarContent").innerHTML='<div class="empty-state">Source control view is reserved for the local Git integration. This preview does not run Git commands.</div>';}
 $("toggleBottomBtn").onclick=()=>{$("bottomPanel").classList.toggle("collapsed");$("toggleBottomBtn").textContent=$("bottomPanel").classList.contains("collapsed")?"⌃":"⌄";};
 function fillQuickOpen(){const q=$("quickOpenInput").value.toLowerCase();const found=state.files.filter(f=>!f.directory&&f.path.toLowerCase().includes(q)).slice(0,30);$("quickOpenResults").innerHTML=found.map(f=>'<div class="quick-result" data-open="'+esc(f.path)+'">'+esc(f.path)+'</div>').join("");document.querySelectorAll("[data-open]").forEach(row=>row.onclick=()=>{$("quickOpenDialog").close();openFile(row.dataset.open);});}
@@ -142,7 +213,7 @@ async function implementTask(){
  if(!state.project||!state.model){toast("Open a project and load a local model first.",true);return;}
  const task=$("chatInput").value.trim();if(!task)return;
  const requestId=crypto.randomUUID();
- const agentCount=Number($("agentCount").value)||3;
+ const agentCount=Number($("agentCount").value);
  const configuredTokens=Math.max(64,Math.min(2048,Number($("chatMaxTokens").value)||512));
  const agentTokens=Math.max(64,Math.min(2048,configuredTokens));
  $("chatMessages").querySelector(".assistant-placeholder")?.remove();
