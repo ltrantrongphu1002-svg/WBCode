@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Result, ensure};
-use wb_llm::{GenerationOptions, GenerationStats, LocalModel};
+use wb_llm::{ChatBackend, GenerationOptions, GenerationStats};
 
 /// Maximum number of logical coding agents in one workflow.
 pub const MAX_CODE_AGENTS: usize = 5;
@@ -120,7 +120,7 @@ impl AgentTeam {
     /// inference calls and prevents a caller from cloning the model per role.
     pub fn run<F>(
         &self,
-        model: &mut LocalModel,
+        model: &mut dyn ChatBackend,
         task: &str,
         project_context: &str,
         generation: &GenerationOptions,
@@ -133,18 +133,23 @@ impl AgentTeam {
 
         let mut results = Vec::with_capacity(self.roles.len());
         let context_handoff_budget =
-            ((model.info().context_tokens as usize) / 4).clamp(256, MAX_HANDOFF_CHARS);
+            ((model.context_tokens() as usize) / 4).clamp(256, MAX_HANDOFF_CHARS);
         for role in &self.roles {
             let handoff = build_handoff(&results, context_handoff_budget);
             let (system_prompt, user_prompt) =
                 build_messages(*role, task, project_context, &handoff);
             let mut output = String::new();
 
-            let stats =
-                model.generate_chat(&system_prompt, &user_prompt, generation.clone(), |chunk| {
-                    output.push_str(chunk);
-                    on_chunk(*role, chunk)
-                })?;
+            let mut stream_chunk = |chunk: &str| {
+                output.push_str(chunk);
+                on_chunk(*role, chunk)
+            };
+            let stats = model.generate_chat_stream(
+                &system_prompt,
+                &user_prompt,
+                generation.clone(),
+                &mut stream_chunk,
+            )?;
 
             results.push(AgentResult {
                 role: *role,
@@ -272,6 +277,103 @@ fn truncate_chars(value: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FakeBackend {
+        context_tokens: u32,
+        calls: Vec<(String, String)>,
+        fail_generation: bool,
+    }
+
+    impl FakeBackend {
+        fn new() -> Self {
+            Self {
+                context_tokens: 4096,
+                calls: Vec::new(),
+                fail_generation: false,
+            }
+        }
+    }
+
+    impl ChatBackend for FakeBackend {
+        fn context_tokens(&self) -> u32 {
+            self.context_tokens
+        }
+
+        fn generate_chat_stream(
+            &mut self,
+            system_prompt: &str,
+            user_prompt: &str,
+            _generation: GenerationOptions,
+            on_chunk: &mut dyn FnMut(&str) -> Result<()>,
+        ) -> Result<GenerationStats> {
+            self.calls
+                .push((system_prompt.to_owned(), user_prompt.to_owned()));
+            if self.fail_generation {
+                anyhow::bail!("fake inference failure");
+            }
+            on_chunk("fake response")?;
+            Ok(GenerationStats {
+                prompt_tokens: 64,
+                generated_tokens: 2,
+                elapsed: std::time::Duration::from_millis(10),
+                tokens_per_second: 200.0,
+                peak_process_rss_bytes: 0,
+            })
+        }
+    }
+
+    #[test]
+    fn agent_loop_runs_sequential_roles_with_a_fake_backend() {
+        let mut backend = FakeBackend::new();
+        let team = AgentTeam::up_to(3).expect("three roles should be valid");
+        let mut streamed = Vec::new();
+        let results = team
+            .run(
+                &mut backend,
+                "Fix a bug",
+                "Source is untrusted",
+                &GenerationOptions::default(),
+                |role, chunk| {
+                    streamed.push((role, chunk.to_owned()));
+                    Ok(())
+                },
+            )
+            .expect("fake backend workflow should complete");
+        assert_eq!(results.len(), 3);
+        assert_eq!(backend.calls.len(), 3);
+        assert_eq!(results[0].output, "fake response");
+        assert_eq!(results[2].role, AgentRole::Implementer);
+        assert_eq!(streamed.len(), 3);
+        assert!(backend.calls[0].0.contains("Architect / Planner"));
+        assert!(backend.calls[0].1.contains("Fix a bug"));
+        assert!(backend.calls[0].1.contains("Source is untrusted"));
+        assert!(backend.calls[1].1.contains("fake response"));
+    }
+
+    #[test]
+    fn agent_loop_propagates_backend_and_stream_errors() {
+        let mut backend = FakeBackend::new();
+        backend.fail_generation = true;
+        let team = AgentTeam::up_to(1).expect("one role should be valid");
+        let result = team.run(
+            &mut backend,
+            "Task",
+            "Context",
+            &GenerationOptions::default(),
+            |_, _| Ok(()),
+        );
+        assert!(result.is_err());
+
+        let mut backend = FakeBackend::new();
+        let result = team.run(
+            &mut backend,
+            "Task",
+            "Context",
+            &GenerationOptions::default(),
+            |_, _| anyhow::bail!("consumer closed"),
+        );
+        assert!(result.is_err());
+    }
 
     #[test]
     fn default_team_has_exactly_five_coding_roles() {
