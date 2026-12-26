@@ -6,7 +6,9 @@ use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
 #[test]
 fn real_model_load_and_chat_are_available_when_configured() {
     let Some(model_path) = env::var_os("WB_TEST_MODEL") else {
-        eprintln!("SKIPPED: set WB_TEST_MODEL to an existing local GGUF to run this integration test");
+        eprintln!(
+            "SKIPPED: set WB_TEST_MODEL to an existing local GGUF to run this integration test"
+        );
         return;
     };
 
