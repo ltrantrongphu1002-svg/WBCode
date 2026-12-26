@@ -356,6 +356,7 @@ fn run() -> Result<()> {
                 memory_budget_bytes: memory_budget_mib
                     .checked_mul(MIB)
                     .context("memory budget in MiB is too large")?,
+                chat_template: load_chat_template(chat_template)?,
             },
             GenerationOptions {
                 max_tokens: agent_max_tokens,
