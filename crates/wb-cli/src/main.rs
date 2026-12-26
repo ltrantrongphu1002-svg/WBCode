@@ -834,11 +834,11 @@ fn unified_diff_lines(path: &str, old: &str, new: &str) -> Vec<String> {
     for position in change_positions {
         let start = position.saturating_sub(3);
         let end = position.saturating_add(4).min(operations.len());
-        if let Some(last) = ranges.last_mut() {
-            if start <= last.1 {
-                last.1 = last.1.max(end);
-                continue;
-            }
+        if let Some(last) = ranges.last_mut()
+            && start <= last.1
+        {
+            last.1 = last.1.max(end);
+            continue;
         }
         ranges.push((start, end));
     }
@@ -1378,7 +1378,7 @@ fn print_doctor_report(report: &DoctorReport) {
         .config_file
         .as_deref()
         .unwrap_or("mặc định tích hợp sẵn");
-    println!("Cấu hình: {}", sanitize_terminal_field(&config_source));
+    println!("Cấu hình: {}", sanitize_terminal_field(config_source));
     println!("Profile hiện tại: {}", report.active_profile.as_str());
     println!("Profile gợi ý: {}", report.suggested_profile.as_str());
     println!("Cơ sở gợi ý: {}", report.suggestion_reason);
