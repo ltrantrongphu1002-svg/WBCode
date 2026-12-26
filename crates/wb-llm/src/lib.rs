@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail, ensure};
 use llama_cpp_4::prelude::*;
 use memory::{
     MIN_RUNTIME_RESERVE_BYTES, MemoryEstimate, ModelShape, available_system_memory_bytes,
-    current_process_rss_bytes, estimate_memory,
+    current_process_rss_bytes, estimate_memory, select_context_tokens,
 };
 use std::num::NonZeroU32;
 use tracing::{info, warn};
@@ -225,7 +225,35 @@ impl LocalModel {
             "model training context ({trained_context_tokens} tokens) is outside supported llama.cpp position limits"
         );
         if options.context_tokens == 0 {
-            options.context_tokens = trained_context_tokens;
+            let kv_heads = if model.n_head_kv() > 0 {
+                model.n_head_kv()
+            } else {
+                model.n_head()
+            };
+            let shape = ModelShape {
+                layers: model.n_layer(),
+                embedding_dimensions: model.n_embd(),
+                attention_heads: model.n_head(),
+                kv_heads,
+            };
+            let weight_bytes = model.model_size().max(file_metadata.len());
+            let rss_after_load = current_process_rss_bytes()?;
+            let available_after_model_load = available_system_memory_bytes()?;
+            options.context_tokens = select_context_tokens(
+                baseline_rss,
+                rss_after_load,
+                weight_bytes,
+                shape,
+                trained_context_tokens,
+                options.memory_budget_bytes,
+                available_after_model_load,
+            )?;
+            info!(
+                selected_context_tokens = options.context_tokens,
+                trained_context_tokens,
+                available_ram_after_load_bytes = available_after_model_load,
+                "selected the largest context that fits the cooperative RAM budget"
+            );
         }
         ensure!(
             options.context_tokens >= 128,
@@ -419,14 +447,7 @@ impl LocalModel {
                 .model
                 .token_to_bytes(token, Special::Plaintext)
                 .context("failed to decode generated token bytes")?;
-            let mut chunk = String::new();
-            let (decode_result, _, had_errors) =
-                decoder.decode_to_string(&bytes, &mut chunk, false);
-            ensure!(
-                decode_result == encoding_rs::CoderResult::InputEmpty,
-                "UTF-8 decoder could not consume the generated token bytes"
-            );
-            ensure!(!had_errors, "model emitted invalid UTF-8 token bytes");
+            let chunk = decode_utf8_chunk(&mut decoder, &bytes, false)?;
             if !chunk.is_empty() {
                 on_chunk(&chunk)?;
             }
@@ -460,16 +481,7 @@ impl LocalModel {
             }
         }
 
-        let mut tail = String::new();
-        let (decode_result, _, had_errors) = decoder.decode_to_string(&[], &mut tail, true);
-        ensure!(
-            decode_result == encoding_rs::CoderResult::InputEmpty,
-            "UTF-8 decoder could not flush the final token bytes"
-        );
-        ensure!(
-            !had_errors,
-            "model ended with an incomplete or invalid UTF-8 sequence"
-        );
+        let tail = decode_utf8_chunk(&mut decoder, &[], true)?;
         if !tail.is_empty() {
             on_chunk(&tail)?;
         }
@@ -489,6 +501,36 @@ impl LocalModel {
             peak_process_rss_bytes: peak_rss,
         })
     }
+}
+
+/// Decode one token byte fragment while preserving incomplete UTF-8 between tokens.
+///
+/// UTF-8 replacement output can require up to three bytes for each invalid input
+/// byte. Reserve that worst case plus a small tail allowance before calling
+/// encoding_rs; a zero-capacity String makes decode_to_string return OutputFull.
+fn decode_utf8_chunk(
+    decoder: &mut encoding_rs::Decoder,
+    bytes: &[u8],
+    last: bool,
+) -> Result<String> {
+    let capacity = bytes
+        .len()
+        .checked_mul(3)
+        .and_then(|value| value.checked_add(3))
+        .context("UTF-8 output capacity overflow")?;
+    let mut output = String::new();
+    output
+        .try_reserve(capacity)
+        .context("could not reserve UTF-8 output buffer")?;
+    let (result, _, had_errors) = decoder.decode_to_string(bytes, &mut output, last);
+    ensure!(
+        result == encoding_rs::CoderResult::InputEmpty,
+        "UTF-8 decoder output buffer was unexpectedly full"
+    );
+    if had_errors {
+        warn!("model emitted invalid UTF-8; replaced malformed bytes with U+FFFD");
+    }
+    Ok(output)
 }
 
 fn bytes_to_gib(bytes: u64) -> f64 {
@@ -541,6 +583,38 @@ mod tests {
         let options = GenerationOptions::default();
         assert_eq!(options.max_tokens, 0);
         assert!(options.validate().is_ok());
+    }
+
+    #[test]
+    fn utf8_decoder_handles_vietnamese_and_emoji_split_across_tokens() {
+        let mut decoder = encoding_rs::UTF_8.new_decoder();
+        let first = decode_utf8_chunk(&mut decoder, &[0xE1, 0xBA], false)
+            .expect("partial Vietnamese character should be buffered");
+        assert!(first.is_empty());
+
+        let second = decode_utf8_chunk(&mut decoder, &[0xA5, 0xF0, 0x9F], false)
+            .expect("completed character and partial emoji should decode");
+        assert_eq!(second, "ấ");
+
+        let third = decode_utf8_chunk(&mut decoder, &[0x98, 0x80], true)
+            .expect("emoji tail should complete");
+        assert_eq!(third, "😀");
+    }
+
+    #[test]
+    fn utf8_decoder_replaces_invalid_and_incomplete_sequences() {
+        let mut decoder = encoding_rs::UTF_8.new_decoder();
+        let invalid = decode_utf8_chunk(&mut decoder, &[0xFF], false)
+            .expect("invalid byte should be replaced rather than failing");
+        assert_eq!(invalid, "�");
+
+        let mut decoder = encoding_rs::UTF_8.new_decoder();
+        let incomplete = decode_utf8_chunk(&mut decoder, &[0xF0, 0x9F], false)
+            .expect("incomplete sequence should be buffered");
+        assert!(incomplete.is_empty());
+        let tail = decode_utf8_chunk(&mut decoder, &[], true)
+            .expect("flush should replace an incomplete tail");
+        assert_eq!(tail, "�");
     }
 
     #[test]
