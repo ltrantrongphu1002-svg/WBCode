@@ -23,9 +23,75 @@ async function refresh(){if(!ready())return;try{state.files=await invoke("list_f
 $("refreshBtn").onclick=refresh;
 $("newFileBtn").onclick=()=>{if(!state.project){toast("Open a project first.",true);return;}$("newFileDialog").showModal();};
 $("newFileForm").addEventListener("submit",async e=>{if(e.submitter&&e.submitter.value==="cancel")return;e.preventDefault();const path=$("newFilePath").value.trim();if(!path)return;try{await invoke("create_file",{path:path,content:""});$("newFileDialog").close();await refresh();await openFile(path);toast("File created");}catch(err){toast(String(err),true);}});
-function renderSkills(){if(!state.project){$("sidebarContent").innerHTML='<div class="empty-state">Open a project to install skills under <code>.wb/skills</code>.</div>';return;}$("sidebarContent").innerHTML='<div class="skill-install"><label>INSTALL FROM GITHUB</label><input id="skillUrl" placeholder="github.com/owner/repo/tree/main/skills/name"><button id="installSkillBtn" class="button button-primary">↓ Install skill</button></div><div class="section-label">INSTALLED IN THIS PROJECT</div><div id="skillList" class="empty-state">Loading skills…</div>';$("installSkillBtn").onclick=installSkill;loadSkills();}
-async function loadSkills(){if(!ready())return;try{const items=await invoke("skills_list");let html="";items.forEach(skill=>{html+='<div class="skill-card"><b>'+esc(skill.name)+(skill.valid?"":" ⚠")+'</b><p>'+esc(skill.description)+'</p><div class="skill-card-actions"><button class="button button-secondary" data-read="'+esc(skill.name)+'">Read</button><button class="button button-quiet" data-remove="'+esc(skill.name)+'">Remove</button></div></div>';});$("skillList").innerHTML=html||'<div class="empty-state">No skills installed yet.</div>';document.querySelectorAll("[data-read]").forEach(b=>b.onclick=()=>readSkill(b.dataset.read));document.querySelectorAll("[data-remove]").forEach(b=>b.onclick=()=>removeSkill(b.dataset.remove));}catch(err){$("skillList").textContent=String(err);}}
-async function installSkill(){const field=$("skillUrl");let source=field.value.trim();if(!source){toast("Paste a GitHub folder URL first.",true);return;}if(!source.startsWith("https://"))source="https://"+source;const button=$("installSkillBtn");button.disabled=true;button.textContent="Installing…";try{const skill=await invoke("skills_install",{source:source});toast("Installed "+skill.name);await loadSkills();}catch(err){toast(String(err),true);}finally{button.disabled=false;button.textContent="↓ Install skill";}}
+function renderSkills(){
+ if(!state.project){$("sidebarContent").innerHTML='<div class="empty-state">Open a project to install skills under <code>.wb/skills</code>.</div>';return;}
+ $("sidebarContent").innerHTML='<div class="skill-install"><label>SCAN A GITHUB SKILL FOLDER</label><input id="skillUrl" placeholder="github.com/owner/repo/tree/main/skills/name"><button id="installSkillBtn" class="button button-primary">⌕ Scan & review</button><div class="skill-scan-note">Downloads to memory first. Nothing is written until the security scan passes and you approve.</div></div><div id="skillScanReport" class="skill-scan-report" hidden></div><div class="section-label">INSTALLED IN THIS PROJECT</div><div id="skillList" class="empty-state">Loading skills…</div>';
+ $("installSkillBtn").onclick=installSkill;loadSkills();
+}
+async function loadSkills(){
+ if(!ready())return;
+ try{
+  const items=await invoke("skills_list");let html="";
+  items.forEach(skill=>{html+='<div class="skill-card"><b>'+esc(skill.name)+(skill.valid?"":" ⚠")+'</b><p>'+esc(skill.description)+'</p><div class="skill-card-actions"><button class="button button-secondary" data-read="'+esc(skill.name)+'">Read</button><button class="button button-quiet" data-remove="'+esc(skill.name)+'">Remove</button></div></div>';});
+  $("skillList").innerHTML=html||'<div class="empty-state">No skills installed yet.</div>';
+  document.querySelectorAll("[data-read]").forEach(b=>b.onclick=()=>readSkill(b.dataset.read));
+  document.querySelectorAll("[data-remove]").forEach(b=>b.onclick=()=>removeSkill(b.dataset.remove));
+ }catch(err){$("skillList").textContent=String(err);}
+}
+function renderSkillScan(report){
+ const panel=$("skillScanReport");panel.hidden=false;panel.replaceChildren();
+ const title=document.createElement("b");title.className="scan-decision "+report.decision;title.textContent="Security decision: "+report.decision.toUpperCase();panel.appendChild(title);
+ const identity=document.createElement("div");identity.className="scan-identity";
+ identity.textContent=report.repository+"/"+report.source_path+" · commit "+report.revision.slice(0,12)+" · "+report.file_count+" files / "+report.total_bytes+" bytes";
+ panel.appendChild(identity);
+ if(report.findings.length){
+  report.findings.forEach(finding=>{
+   const row=document.createElement("div");row.className="scan-finding "+finding.severity;
+   row.textContent="["+finding.severity.toUpperCase()+"] "+finding.path+":"+finding.line+" — "+finding.message;
+   panel.appendChild(row);
+  });
+ }else{
+  const clean=document.createElement("p");clean.textContent="No suspicious pattern matched the current static rules.";panel.appendChild(clean);
+ }
+ const disclaimer=document.createElement("p");disclaimer.className="scan-disclaimer";disclaimer.textContent=report.disclaimer;panel.appendChild(disclaimer);
+}
+async function installSkill(){
+ const field=$("skillUrl");let source=field.value.trim();
+ if(!source){toast("Paste a GitHub folder URL first.",true);return;}
+ if(!source.startsWith("https://"))source="https://"+source;
+ const button=$("installSkillBtn");button.disabled=true;button.textContent="Scanning bundle…";
+ try{
+  const report=await invoke("skills_scan",{source});
+  renderSkillScan(report);
+  if(report.decision==="blocked"){
+   toast("Security Gate blocked this skill. It was not installed.",true);
+   return;
+  }
+  const warning=report.findings.length?"\n\nFindings:\n"+report.findings.map(f=>"• "+f.severity+": "+f.path+":"+f.line+" — "+f.message).join("\n"):"";
+  const approved=confirm(
+   "Review this exact GitHub skill source before installing:\n"+
+   report.repository+"/"+report.source_path+
+   "\nCommit: "+report.revision+
+   "\nDecision: "+report.decision+
+   warning+
+   "\n\n"+report.disclaimer+
+   "\n\nNothing is installed unless you approve. Continue?"
+  );
+  if(!approved){toast("Skill scan complete; install cancelled.");return;}
+  button.textContent="Installing pinned revision…";
+  const installed=await invoke("skills_install",{
+   source,
+   expectedRevision:report.revision,
+   allowReview:report.decision==="review"
+  });
+  if(installed.report.revision!==report.revision){
+   throw new Error("Installed revision does not match the reviewed commit; remove it and scan again.");
+  }
+  toast("Installed "+installed.metadata.name+" after review.");
+  await loadSkills();
+ }catch(err){toast(String(err),true);}
+ finally{button.disabled=false;button.textContent="⌕ Scan & review";}
+}
 async function readSkill(name){try{const body=await invoke("skills_read",{name:name});$("editorView").innerHTML='<div class="skill-detail"></div>';$("editorView").firstChild.textContent=body;$("breadcrumbs").textContent=".wb / skills / "+name+"/SKILL.md";$("tabs").innerHTML='<div class="editor-tab active">✧ '+esc(name)+'/SKILL.md</div>';$("saveBtn").disabled=true;state.active=null;}catch(err){toast(String(err),true);}}
 async function removeSkill(name){if(!confirm("Remove skill "+name+" from this project?"))return;try{await invoke("skills_remove",{name:name});toast("Removed "+name);await loadSkills();}catch(err){toast(String(err),true);}}
 function renderSearch(){$("sidebarContent").innerHTML='<div class="section-label">SEARCH FILES</div><input id="searchFilesInput" placeholder="Search file names…" style="width:100%;background:#11151c;border:1px solid #343b48;border-radius:5px;color:#e1e5ee;padding:8px"><div id="searchResults" class="empty-state">Search in the project tree.</div>';$("searchFilesInput").oninput=()=>{const q=$("searchFilesInput").value.toLowerCase();const found=state.files.filter(f=>!f.directory&&f.path.toLowerCase().includes(q)).slice(0,100);$("searchResults").innerHTML=found.map(f=>'<div class="tree-row" data-search="'+esc(f.path)+'">'+esc(f.path)+'</div>').join("")||"No matches";document.querySelectorAll("[data-search]").forEach(row=>row.onclick=()=>openFile(row.dataset.search));};}
