@@ -392,7 +392,10 @@ fn load_chat_template(path: Option<PathBuf>) -> Result<Option<String>> {
     };
     let metadata = fs::metadata(&path)
         .with_context(|| format!("cannot inspect chat template {}", path.display()))?;
-    anyhow::ensure!(metadata.is_file(), "chat template path must be a regular file");
+    anyhow::ensure!(
+        metadata.is_file(),
+        "chat template path must be a regular file"
+    );
     const MAX_TEMPLATE_BYTES: u64 = 256 * 1024;
     anyhow::ensure!(
         metadata.len() <= MAX_TEMPLATE_BYTES,
@@ -415,9 +418,15 @@ fn print_skill_scan_report(report: &wb_skills::SkillScanReport) {
         sanitize_terminal_field(&report.name),
         sanitize_terminal_field(&report.description)
     );
-    println!("Repository: {}", sanitize_terminal_field(&report.repository));
+    println!(
+        "Repository: {}",
+        sanitize_terminal_field(&report.repository)
+    );
     println!("Path: {}", sanitize_terminal_field(&report.source_path));
-    println!("Pinned revision: {}", sanitize_terminal_field(&report.revision));
+    println!(
+        "Pinned revision: {}",
+        sanitize_terminal_field(&report.revision)
+    );
     println!(
         "Files: {} | Size: {} bytes",
         report.file_count, report.total_bytes
@@ -436,13 +445,16 @@ fn print_skill_scan_report(report: &wb_skills::SkillScanReport) {
             sanitize_terminal_field(&finding.rule_id)
         );
     }
-    println!("Disclaimer: {}", sanitize_terminal_field(&report.disclaimer));
+    println!(
+        "Disclaimer: {}",
+        sanitize_terminal_field(&report.disclaimer)
+    );
 }
 
 fn run_project_index(project: PathBuf) -> Result<()> {
     let info = index_project(&project)?;
     println!("WB Code — Offline project index");
-    println!("Project: {}", info.project_root);
+    println!("Project: {}", sanitize_terminal_field(&info.project_root));
     println!(
         "Documents: {} | Indexed bytes: {}",
         info.documents, info.bytes_indexed
@@ -514,12 +526,12 @@ fn run_skill_action(action: SkillAction) -> Result<()> {
             for skill in skills {
                 println!(
                     "{} [{}]\n  {}",
-                    skill.name,
+                    sanitize_terminal_field(&skill.name),
                     if skill.valid { "valid" } else { "invalid" },
-                    skill.description
+                    sanitize_terminal_field(&skill.description)
                 );
                 if let Some(warning) = skill.warning {
-                    println!("  Warning: {warning}");
+                    println!("  Warning: {}", sanitize_terminal_field(&warning));
                 }
             }
             Ok(())
@@ -557,7 +569,7 @@ fn run_skill_action(action: SkillAction) -> Result<()> {
         }
         SkillAction::Remove { name, project } => {
             SkillStore::for_project(project)?.remove(&name)?;
-            println!("Đã gỡ skill '{name}'.");
+            println!("Đã gỡ skill '{}'.", sanitize_terminal_field(&name));
             Ok(())
         }
     }
@@ -709,7 +721,10 @@ fn review_and_apply_edits(
         .preview_plan(&proposal.plan, &snapshot.file_snapshots)
         .context("kế hoạch không hợp lệ; không file nào được ghi")?;
 
-    println!("\nKẾ HOẠCH: {}", sanitize_terminal_field(&proposal.plan.summary));
+    println!(
+        "\nKẾ HOẠCH: {}",
+        sanitize_terminal_field(&proposal.plan.summary)
+    );
     println!("Số file: {}", prepared.len());
     for edit in &prepared {
         if !print_prepared_diff(edit)? {
@@ -808,8 +823,16 @@ fn unified_diff_lines(path: &str, old: &str, new: &str) -> Vec<String> {
     let new_end = (new_middle_end + context_after).min(new_lines.len());
     let old_count = old_end.saturating_sub(context_before);
     let new_count = new_end.saturating_sub(context_before);
-    let old_start = if old_count == 0 { context_before } else { context_before + 1 };
-    let new_start = if new_count == 0 { context_before } else { context_before + 1 };
+    let old_start = if old_count == 0 {
+        context_before
+    } else {
+        context_before + 1
+    };
+    let new_start = if new_count == 0 {
+        context_before
+    } else {
+        context_before + 1
+    };
 
     let safe_path = sanitize_terminal_field(path);
     let mut output = vec![
@@ -883,9 +906,7 @@ fn print_paginated_lines(lines: &[String]) -> Result<bool> {
             eprint!("--- diff tiếp theo: Enter để xem, q để hủy --- ");
             io::stderr().flush()?;
             let mut answer = String::new();
-            if io::stdin().read_line(&mut answer)? == 0
-                || answer.trim().eq_ignore_ascii_case("q")
-            {
+            if io::stdin().read_line(&mut answer)? == 0 || answer.trim().eq_ignore_ascii_case("q") {
                 return Ok(false);
             }
         }
@@ -937,7 +958,7 @@ fn run_inference(
     let stdout = std::io::stdout();
     let mut output = stdout.lock();
     let stats = model.generate(&prompt, generation_options, |chunk| {
-        output.write_all(chunk.as_bytes())?;
+        write_terminal_text(&mut output, chunk)?;
         output.flush()?;
         Ok(())
     })?;
