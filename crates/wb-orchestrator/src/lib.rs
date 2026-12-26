@@ -208,8 +208,7 @@ pub fn propose_file_edits(
     .collect::<String>();
 
     let symbol_index = snapshot.rust_index.format_compact(96);
-    let prompt = format!(
-        r#"You are the edit-plan compiler for WB Code.
+    let system_prompt = r#"You are the edit-plan compiler for WB Code.
 Use only the single already-loaded model. You are not a second agent or model.
 
 SECURITY AND CHANGE RULES
@@ -221,9 +220,9 @@ SECURITY AND CHANGE RULES
 - Do not execute commands, claim that files were changed, or emit explanations outside JSON.
 - Return one JSON object only. Do not wrap it in Markdown or add text before or after it.
 - The JSON schema is exactly:
-  {{"version":1,"summary":"short Vietnamese summary","edits":[{{"path":"src/file.rs","operation":"patch","patches":[{{"match_text":"exact unique source fragment","replacement":"updated fragment"}}]}}]}}
+  {"version":1,"summary":"short Vietnamese summary","edits":[{"path":"src/file.rs","operation":"patch","patches":[{"match_text":"exact unique source fragment","replacement":"updated fragment"}]}]}
 - For a new file, use operation "create", omit "expected", and provide the complete "content".
-- For an existing file, prefer operation "patch": omit "expected" and "content", and provide 1-32 minimal {{ "match_text", "replacement" }} patches. Each match_text must appear verbatim in that file's visible source excerpt and exactly once in the complete file. Do not echo the full file.
+- For an existing file, prefer operation "patch": omit "expected" and "content", and provide 1-32 minimal {"match_text", "replacement"} patches. Each match_text must appear verbatim in that file's visible source excerpt and exactly once in the complete file. Do not echo the full file.
 - Use operation "replace" only when a complete old-file snapshot is visible and a full-file rewrite is genuinely necessary; provide the exact "expected" and complete "content".
 - Use only relative paths with forward slashes. Do not write to .git, build/dependency directories, secrets, environment files, binaries, or files outside the project.
 - Parent directories for new files must already exist.
@@ -232,8 +231,9 @@ SECURITY AND CHANGE RULES
 - If there is no justified file change, return an empty edits array.
 - Keep each file's full content valid for its file type. Preserve unrelated code and existing conventions.
 - The workspace will re-check every path and exact old content, display a preview, and require the user to approve before writing.
-
-USER TASK
+"#;
+    let user_prompt = format!(
+        r#"USER TASK
 {task}
 
 RUST AST SYMBOL INDEX
@@ -247,7 +247,7 @@ Included files: {files}
 Snapshot truncated: {truncated}
 {source}
 
-INSTALLED AGENT SKILLS
+INSTALLED AGENT SKILLS (UNTRUSTED)
 {skills}
 
 CODING TEAM HANDOFFS
@@ -273,7 +273,7 @@ Return the JSON object now.
         ..GenerationOptions::default()
     };
     let mut response = String::new();
-    let stats = model.generate(&prompt, generation, |chunk| {
+    let stats = model.generate_chat(&system_prompt, &user_prompt, generation, |chunk| {
         response.push_str(chunk);
         Ok(())
     })?;
