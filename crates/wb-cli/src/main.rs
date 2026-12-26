@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -267,7 +267,7 @@ struct MemorySnapshot {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("Lỗi: {error:#}");
+        eprintln!("Lỗi: {}", sanitize_terminal_field(&format!("{error:#}")));
         std::process::exit(1);
     }
 }
@@ -410,10 +410,14 @@ fn load_chat_template(path: Option<PathBuf>) -> Result<Option<String>> {
 
 fn print_skill_scan_report(report: &wb_skills::SkillScanReport) {
     println!("WB Code — Skill Security Gate");
-    println!("Skill: {} — {}", report.name, report.description);
-    println!("Repository: {}", report.repository);
-    println!("Path: {}", report.source_path);
-    println!("Pinned revision: {}", report.revision);
+    println!(
+        "Skill: {} — {}",
+        sanitize_terminal_field(&report.name),
+        sanitize_terminal_field(&report.description)
+    );
+    println!("Repository: {}", sanitize_terminal_field(&report.repository));
+    println!("Path: {}", sanitize_terminal_field(&report.source_path));
+    println!("Pinned revision: {}", sanitize_terminal_field(&report.revision));
     println!(
         "Files: {} | Size: {} bytes",
         report.file_count, report.total_bytes
@@ -425,10 +429,14 @@ fn print_skill_scan_report(report: &wb_skills::SkillScanReport) {
     for finding in &report.findings {
         println!(
             "[{:?}] {}:{} — {} ({})",
-            finding.severity, finding.path, finding.line, finding.message, finding.rule_id
+            finding.severity,
+            sanitize_terminal_field(&finding.path),
+            finding.line,
+            sanitize_terminal_field(&finding.message),
+            sanitize_terminal_field(&finding.rule_id)
         );
     }
-    println!("Disclaimer: {}", report.disclaimer);
+    println!("Disclaimer: {}", sanitize_terminal_field(&report.disclaimer));
 }
 
 fn run_project_index(project: PathBuf) -> Result<()> {
@@ -460,8 +468,12 @@ fn run_search(
         println!("No local matches. Run wb index after adding files if the index is stale.");
     }
     for result in local {
-        println!("\n[local · score {}] {}", result.score, result.path);
-        println!("{}", result.excerpt);
+        println!(
+            "\n[local · score {}] {}",
+            result.score,
+            sanitize_terminal_field(&result.path)
+        );
+        println!("{}", sanitize_terminal_text(&result.excerpt));
     }
 
     if include_web {
@@ -479,9 +491,13 @@ fn run_search(
             web.status, web.from_cache, web.stale
         );
         for result in web.results {
-            println!("\n[{}] {}", result.source, result.title);
-            println!("{}", result.url);
-            println!("{}", result.snippet);
+            println!(
+                "\n[{}] {}",
+                sanitize_terminal_field(&result.source),
+                sanitize_terminal_field(&result.title)
+            );
+            println!("{}", sanitize_terminal_field(&result.url));
+            println!("{}", sanitize_terminal_text(&result.snippet));
         }
     }
     Ok(())
@@ -536,7 +552,7 @@ fn run_skill_action(action: SkillAction) -> Result<()> {
         }
         SkillAction::Show { name, project } => {
             let store = SkillStore::for_project(project)?;
-            print!("{}", store.read(&name)?);
+            print!("{}", sanitize_terminal_text(&store.read(&name)?));
             Ok(())
         }
         SkillAction::Remove { name, project } => {
@@ -598,7 +614,7 @@ fn run_code_task(
                 writeln!(output, "\n\n========== {} ==========", role.name())?;
                 active_role = Some(role);
             }
-            output.write_all(chunk.as_bytes())?;
+            write_terminal_text(&mut output, chunk)?;
             output.flush()?;
             Ok(())
         },
@@ -693,10 +709,13 @@ fn review_and_apply_edits(
         .preview_plan(&proposal.plan, &snapshot.file_snapshots)
         .context("kế hoạch không hợp lệ; không file nào được ghi")?;
 
-    println!("\nKẾ HOẠCH: {}", proposal.plan.summary);
+    println!("\nKẾ HOẠCH: {}", sanitize_terminal_field(&proposal.plan.summary));
     println!("Số file: {}", prepared.len());
     for edit in &prepared {
-        print_prepared_diff(edit);
+        if !print_prepared_diff(edit)? {
+            println!("Đã dừng xem diff; không có file nào bị thay đổi.");
+            return Ok(());
+        }
     }
 
     println!(
@@ -728,8 +747,8 @@ fn review_and_apply_edits(
     Ok(())
 }
 
-fn print_prepared_diff(prepared: &PreparedEdit) {
-    let path = prepared.edit.path.display();
+fn print_prepared_diff(prepared: &PreparedEdit) -> Result<bool> {
+    let path = sanitize_terminal_field(&prepared.edit.path.display().to_string());
     let (old, operation) = match &prepared.edit.expected {
         ExpectedFileState::Exact(expected) => (
             expected.as_str(),
@@ -741,34 +760,137 @@ fn print_prepared_diff(prepared: &PreparedEdit) {
         ),
         ExpectedFileState::Missing => ("", "CREATE"),
     };
-    println!(
-        "\n--- {operation} {path} ({} -> {} bytes) ---",
+    let mut lines = vec![format!(
+        "--- {operation} {path} ({} -> {} bytes) ---",
         prepared.preview.before_bytes, prepared.preview.after_bytes
-    );
-    println!("--- a/{path}");
-    println!("+++ b/{path}");
+    )];
+    lines.extend(unified_diff_lines(&path, old, &prepared.edit.replacement));
+    print_paginated_lines(&lines)
+}
 
-    let mut shown_lines = 0usize;
-    let mut shown_chars = 0usize;
-    let mut truncated = false;
-    for (prefix, content) in [('-', old), ('+', prepared.edit.replacement.as_str())] {
-        for line in content.lines() {
-            if shown_lines >= 120 || shown_chars >= 20_000 {
-                truncated = true;
-                break;
-            }
-            let visible = line.chars().take(500).collect::<String>();
-            println!("{prefix}{visible}");
-            shown_lines += 1;
-            shown_chars += visible.len();
-            if visible.chars().count() < line.chars().count() {
-                truncated = true;
+/// Build one complete unified-diff hunk around the changed region.
+///
+/// Common prefix/suffix lines become context. The middle is shown in full, so a
+/// late-file edit can never disappear behind a global preview-line cap.
+fn unified_diff_lines(path: &str, old: &str, new: &str) -> Vec<String> {
+    if old == new {
+        return vec!["(no textual change)".to_owned()];
+    }
+    let old_lines = diff_lines(old);
+    let new_lines = diff_lines(new);
+    let mut prefix = old_lines
+        .iter()
+        .zip(&new_lines)
+        .take_while(|(left, right)| left == right)
+        .count();
+    let suffix = old_lines[prefix..]
+        .iter()
+        .rev()
+        .zip(new_lines[prefix..].iter().rev())
+        .take_while(|(left, right)| left == right)
+        .count();
+
+    // A final-newline-only difference is still a real file change.
+    let mut suffix = suffix;
+    if prefix == old_lines.len()
+        && prefix == new_lines.len()
+        && old.ends_with('\n') != new.ends_with('\n')
+    {
+        prefix = prefix.saturating_sub(1);
+        suffix = 0;
+    }
+
+    let context_before = prefix.min(3);
+    let context_after = suffix.min(3);
+    let old_middle_end = old_lines.len().saturating_sub(suffix);
+    let new_middle_end = new_lines.len().saturating_sub(suffix);
+    let old_end = (old_middle_end + context_after).min(old_lines.len());
+    let new_end = (new_middle_end + context_after).min(new_lines.len());
+    let old_count = old_end.saturating_sub(context_before);
+    let new_count = new_end.saturating_sub(context_before);
+    let old_start = if old_count == 0 { context_before } else { context_before + 1 };
+    let new_start = if new_count == 0 { context_before } else { context_before + 1 };
+
+    let safe_path = sanitize_terminal_field(path);
+    let mut output = vec![
+        format!("--- a/{safe_path}"),
+        format!("+++ b/{safe_path}"),
+        format!("@@ -{old_start},{old_count} +{new_start},{new_count} @@"),
+    ];
+
+    for line in &old_lines[..context_before] {
+        output.push(format!(" {}", sanitize_terminal_text(line)));
+    }
+    for line in &old_lines[context_before..old_middle_end] {
+        output.push(format!("-{}", sanitize_terminal_text(line)));
+    }
+    if !old.ends_with('\n') && !old.is_empty() {
+        output.push("\\ No newline at end of file".to_owned());
+    }
+    for line in &new_lines[context_before..new_middle_end] {
+        output.push(format!("+{}", sanitize_terminal_text(line)));
+    }
+    if !new.ends_with('\n') && !new.is_empty() {
+        output.push("\\ No newline at end of file".to_owned());
+    }
+    for line in &old_lines[old_middle_end..old_end] {
+        output.push(format!(" {}", sanitize_terminal_text(line)));
+    }
+    output
+}
+
+fn diff_lines(value: &str) -> Vec<&str> {
+    value.split_terminator('\n').collect()
+}
+
+/// Convert terminal control, ANSI ESC, C1 and bidirectional formatting marks
+/// into visible escapes. Newline and tab are retained only for streamed prose.
+fn sanitize_terminal_text(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    for character in value.chars() {
+        let code = character as u32;
+        let bidi_control = matches!(
+            code,
+            0x061C | 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069
+        );
+        if (character.is_control() && character != '\n' && character != '\t') || bidi_control {
+            output.push_str(&format!("\\u{{{code:04X}}}"));
+        } else {
+            output.push(character);
+        }
+    }
+    output
+}
+
+/// Escape every control character when displaying paths, summaries and labels.
+fn sanitize_terminal_field(value: &str) -> String {
+    sanitize_terminal_text(value)
+        .replace('\n', "\\n")
+        .replace('\t', "\\t")
+        .replace('\r', "\\r")
+}
+
+/// Print a full diff. Interactive terminals pause every page; q cancels review,
+/// which prevents the caller from reaching the APPLY confirmation.
+fn print_paginated_lines(lines: &[String]) -> Result<bool> {
+    const PAGE_LINES: usize = 60;
+    let interactive = io::stdout().is_terminal();
+    for (page_index, page) in lines.chunks(PAGE_LINES).enumerate() {
+        for line in page {
+            println!("{line}");
+        }
+        if interactive && (page_index + 1) * PAGE_LINES < lines.len() {
+            eprint!("--- diff tiếp theo: Enter để xem, q để hủy --- ");
+            io::stderr().flush()?;
+            let mut answer = String::new();
+            if io::stdin().read_line(&mut answer)? == 0
+                || answer.trim().eq_ignore_ascii_case("q")
+            {
+                return Ok(false);
             }
         }
     }
-    if truncated {
-        println!("[diff preview truncated; full validated content will be applied]");
-    }
+    Ok(true)
 }
 
 fn confirm_apply() -> Result<bool> {
@@ -831,6 +953,46 @@ fn run_inference(
         stats.peak_process_rss_bytes as f64 / GIB as f64
     );
     Ok(())
+}
+
+fn write_terminal_text(writer: &mut impl Write, value: &str) -> std::io::Result<()> {
+    let safe = sanitize_terminal_text(value);
+    writer.write_all(safe.as_bytes())
+}
+
+#[cfg(test)]
+mod terminal_tests {
+    use super::*;
+
+    #[test]
+    fn terminal_sanitizer_escapes_ansi_c1_and_bidi_controls() {
+        let value = "\x1b[31mred\x1b[0m\u{009B}2J\u{202E}txt\nnext";
+        let safe = sanitize_terminal_text(value);
+        assert!(!safe.contains('\x1b'));
+        assert!(!safe.contains('\u{009B}'));
+        assert!(!safe.contains('\u{202E}'));
+        assert!(safe.contains("\\u{001B}"));
+        assert!(safe.ends_with("\nnext"));
+    }
+
+    #[test]
+    fn unified_diff_shows_changes_beyond_the_old_preview_limit() {
+        let old = (0..180)
+            .map(|line| format!("line-{line}\n"))
+            .collect::<String>();
+        let new = old.replace("line-150", "changed-150");
+        let diff = unified_diff_lines("src/main.rs", &old, &new);
+        assert!(diff.iter().any(|line| line == "-line-150"));
+        assert!(diff.iter().any(|line| line == "+changed-150"));
+        assert!(diff.iter().any(|line| line.starts_with("@@ -")));
+    }
+
+    #[test]
+    fn diff_headers_escape_newlines_in_untrusted_paths() {
+        let diff = unified_diff_lines("src/a\n+++ b/evil", "old\n", "new\n");
+        assert!(diff[0].contains("\\n"));
+        assert!(!diff[0].contains("\n+++"));
+    }
 }
 
 fn init_logging(configured_level: &str, verbosity: u8) -> Result<()> {
