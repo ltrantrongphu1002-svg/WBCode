@@ -12,7 +12,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
 use wb_orchestrator::{
-    AgentRole, CodeWorkflowOptions, collect_project_context, propose_file_edits, run_code_workflow,
+    AgentRole, CodeWorkflowOptions, ProjectProfile, collect_project_context, propose_file_edits,
+    run_code_workflow,
 };
 use wb_search::{
     LocalSearchResult, ProjectIndexInfo, WebSearchResponse, index_project as build_local_index,
