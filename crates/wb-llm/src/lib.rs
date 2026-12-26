@@ -374,23 +374,7 @@ impl LocalModel {
         }
     }
 
-    impl ChatBackend for LocalModel {
-    fn context_tokens(&self) -> u32 {
-        self.info().context_tokens
-    }
-
-    fn generate_chat_stream(
-        &mut self,
-        system_prompt: &str,
-        user_prompt: &str,
-        generation: GenerationOptions,
-        on_chunk: &mut dyn FnMut(&str) -> Result<()>,
-    ) -> Result<GenerationStats> {
-        self.generate_chat(system_prompt, user_prompt, generation, |chunk| on_chunk(chunk))
-    }
-}
-
-/// Tokenize and generate a completion, forwarding decoded UTF-8 chunks to
+    /// Tokenize and generate a completion, forwarding decoded UTF-8 chunks to
     /// on_chunk as soon as they are available.
     pub fn generate<F>(
         &mut self,
@@ -581,6 +565,22 @@ impl LocalModel {
             tokens_per_second,
             peak_process_rss_bytes: peak_rss,
         })
+    }
+}
+
+impl ChatBackend for LocalModel {
+    fn context_tokens(&self) -> u32 {
+        self.info().context_tokens
+    }
+
+    fn generate_chat_stream(
+        &mut self,
+        system_prompt: &str,
+        user_prompt: &str,
+        generation: GenerationOptions,
+        on_chunk: &mut dyn FnMut(&str) -> Result<()>,
+    ) -> Result<GenerationStats> {
+        self.generate_chat(system_prompt, user_prompt, generation, |chunk| on_chunk(chunk))
     }
 }
 
