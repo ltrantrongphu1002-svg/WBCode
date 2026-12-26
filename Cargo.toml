@@ -13,6 +13,7 @@ members = [
   "crates/wb-browser",
   "crates/wb-safety",
   "crates/wb-eval",
+  "crates/wb-skills",
   "crates/wb-cli",
   "crates/wb-tui",
   "crates/wb-gui",
@@ -41,6 +42,7 @@ sysinfo = "0.40.5"
 toml = "1.2.1"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["env-filter", "fmt"] }
+ureq = { version = "3.6.0", default-features = true }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

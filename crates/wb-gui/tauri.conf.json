@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "WB Code",
+  "version": "0.1.0",
+  "identifier": "com.whiteblack.wbcode",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "title": "WB Code",
+      "width": 1500,
+      "height": 960,
+      "minWidth": 1050,
+      "minHeight": 680,
+      "center": true,
+      "resizable": true
+    }],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": { "active": false }
+}

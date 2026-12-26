@@ -1,6 +1,6 @@
 # WB Code
 
-**Author: WhiteBlack** · **License: MIT** · **Status: Phase 5 foundation — Rust AST indexing and approved edits**
+**Author: WhiteBlack** · **License: MIT** · **Status: Studio + local model + Agent Skills preview — feature branch validation**
 
 WB Code is a private, local-first AI coding agent project written in Rust. It is designed for one local user and prioritizes using the available machine resources rather than enforcing a small shared-service quota. The inference architecture is deliberately **one model only**: one GGUF file, one loaded model instance, and one central inference runtime shared by every AI capability.
 
@@ -24,7 +24,7 @@ The runtime may create a short-lived inference context for a completion because 
 
 The foundation and local inference slice provide a Cargo workspace, validated configuration, structured logging, diagnostics, and a CPU GGUF runtime:
 
-- A 15-crate workspace with explicit subsystem boundaries.
+- A 16-crate workspace with explicit subsystem boundaries.
 - Strict, versioned `wb.toml` configuration with Vietnamese defaults.
 - `wb doctor` reports platform, logical CPU count, host/container memory and a clearly labelled profile heuristic.
 - `wb config init|show` manages the starter configuration.
@@ -32,9 +32,11 @@ The foundation and local inference slice provide a Cargo workspace, validated co
 - A cooperative memory preflight using model dimensions, an estimated F16 KV cache, available RAM and process RSS sampling.
 - `wb-tools` provides bounded UTF-8 workspace reads, non-mutating edit previews, exact-state-guarded create/replace/patch operations, and hard path blocks for environment secrets, credential stores, and private keys.
 - `wb-index` parses bounded Rust source files into a deterministic AST symbol index with qualified names and line spans; the coding team and edit planner receive compact navigation hints.
+- `wb-skills` installs and validates project-local Agent Skills (`.wb/skills/*/SKILL.md`) from explicit public GitHub folder URLs; Skills are never executed and are injected as bounded, untrusted guidance.
+- `wb-gui` has a lightweight Tauri 2 desktop shell with Explorer, text editor, safe save/create, quick-open, Skills manager and a single local GGUF streaming chat panel. The model lives on one dedicated worker thread; inference is serial and CPU-only.
 - GitHub Actions checks formatting, Clippy, tests, CLI smoke tests, RustSec advisories, and the single-model architecture rule.
 
-`wb-agent` implements up to five sequential coding roles; `wb-orchestrator` supplies the shared read-only source snapshot and injects AST-derived Rust symbol locations into each role's context. The same loaded model also proposes structured edits, which `wb-tools` validates and previews before the CLI requests explicit approval. Rust indexing is bounded to 2 MiB of source input per scan; invalid Rust files are skipped and counted. The remaining memory, search, MCP, browser, safety, TUI, and GUI crates remain separate capability work; none may load another model.
+`wb-agent` implements up to five sequential coding roles; `wb-orchestrator` supplies the shared read-only source snapshot and injects AST-derived Rust symbol locations into each role's context. The same loaded model also proposes structured edits, which `wb-tools` validates and previews before the CLI requests explicit approval. Rust indexing is bounded to 2 MiB of source input per scan; invalid Rust files are skipped and counted. The remaining memory, MCP, browser, safety and TUI crates remain separate capability work; none may load another model.
 
 ## Requirements
 
@@ -55,6 +57,9 @@ cargo run -p wb-cli -- config init
 cargo run -p wb-cli -- config show
 cargo run -p wb-cli -- run --help
 cargo run -p wb-cli -- code --help
+cargo run -p wb-cli -- skills --help
+cargo run -p wb-cli -- search --help
+cargo run -p wb-cli -- index --help
 ```
 
 Run the one local GGUF model on CPU (download model weights separately and review their license):
@@ -124,6 +129,49 @@ RUST_LOG=debug wb doctor
 wb -v doctor
 ```
 
+## Agent Skills
+
+Install a project-local skill from a folder in a public GitHub repository that contains `SKILL.md`:
+
+```sh
+wb skills list --project .
+wb skills install https://github.com/OWNER/REPO/tree/main/path/to/skill --project .
+wb skills show rust-review --project .
+wb skills remove rust-review --project .
+```
+
+Skills are stored under `.wb/skills/`. `wb skills scan` resolves mutable branches to an immutable commit SHA, downloads bounded text files into memory, and runs static heuristics before writing anything. Prompt override, secret-exfiltration, destructive commands, and encoded/dynamic execution patterns can block installation; script assets trigger review. `wb skills install` only installs a clean bundle, or a warning-only bundle after explicit `--allow-review`, and pins the reviewed commit. This is a static heuristic gate, not antivirus or proof of safety. Bundles are capped at 128 files and 2 MiB; symlinks, hidden paths and binary assets are rejected. Scripts/resources are never automatically executed. Installed instructions are untrusted and lower priority than user/security instructions.
+
+## Offline search and project scale
+
+Build a local project index and search source/documents without a network connection:
+
+```sh
+wb index --project .
+wb search "authentication middleware" --project .
+```
+
+Search the web explicitly when connected, or use only cached web results while offline:
+
+```sh
+wb search "Rust ureq redirect configuration" --web --project .
+wb search "Rust ureq redirect configuration" --web --offline --project .
+```
+
+The local index is stored under `.wb/search/`, skips protected credential/secret paths, symlinks and generated folders, and is bounded by file count and bytes. Web results use an HTTPS search provider, are filtered to public HTTPS destinations and cached locally for offline reuse. WB Code does not fetch result pages automatically or execute their content. Offline mode never attempts a network request; without a cached query it reports that no offline result is available.
+
+Coding workflows classify repositories as Tiny, Small, Medium or Large from discovered source-file count and estimated source size. The scan budget, selected source files, Rust symbol indexing budget, Skills context budget and recommended sequential coding roles adapt to the profile. Use `--agents 0` (default) for automatic role selection or explicitly request 1–5 roles with `--agents`.
+## WB Studio desktop
+
+WB Studio is a Tauri 2 desktop application using the operating system WebView rather than bundling Chromium. Its UI is static HTML/CSS/JavaScript without a large frontend framework or CDN dependency. The desktop shell includes project Explorer, bounded text-file editor, exact-version saves, file creation, quick-open (`Ctrl+P`), and Agent Skills management. The assistant can load exactly one user-selected GGUF model on CPU and stream coding chat from that same runtime. Chat context includes a bounded project snapshot, the Rust AST index, and installed Skills. Model generations are serialized by one worker thread.
+
+Build and run the desktop app:
+
+```sh
+cargo run --release -p wb-gui --features desktop --bin wb-studio
+```
+
+On Linux, install the Tauri/WebKitGTK development packages as documented by Tauri before building. Windows and macOS desktop builds still need their own CI validation. The current editor is a lightweight source-text editor rather than Monaco; syntax-language services, debugger/terminal process runner, integrated Git operations, AI patch previews in the GUI, and remaining agent workflow controls are still being developed. The Terminal panel is informational only and does not execute shell commands in this preview.
 ## Configuration
 
 Run `wb config init` to create `./wb.toml`. It refuses to overwrite an existing file unless `--force` is supplied.
@@ -161,15 +209,16 @@ The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds
 | `wb-orchestrator` | Codebase snapshot and single-model coding-agent workflow |
 | `wb-memory` | Working/project/long-term memory; data store only, no embedding model |
 | `wb-tools` | Project-scoped UTF-8 reads, previews, and guarded create/replace; no shell execution |
-| `wb-search` | Search retrieval and source verification; no search/reranker model |
+| `wb-search` | Bounded offline project index, local source search, safe HTTPS web search and cache; no search/reranker model |
 | `wb-index` | Rust AST/symbol index and bounded local lookup; no embedding model |
+| `wb-skills` | Project-local Agent Skills discovery and secure GitHub folder installer; no skill execution |
 | `wb-mcp` | MCP client/server |
 | `wb-browser` | CDP and document reader |
 | `wb-safety` | Policy engine and permission checks |
 | `wb-eval` | Reproducible evaluations of the same configured model |
 | `wb-cli` | `wb` command-line application |
 | `wb-tui` | Terminal interface |
-| `wb-gui` | Desktop interface |
+| `wb-gui` | Tauri desktop coding workspace |
 
 The AST index is a navigation aid, not a substitute for reading the referenced source; it does not resolve macros, generated code, conditional compilation, or cross-language symbols. Its file and symbol ordering is deterministic.
 
@@ -197,7 +246,7 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 - No official cross-platform native inference build has been validated on Windows/macOS yet.
 - Model-generated edits are opt-in through `wb code --edit`; patch anchors must be visible and unique, path-level secret protections are enforced by `wb-tools`, and the CLI requires the exact `APPLY` confirmation. Multi-file application is sequential and is not an all-or-nothing transaction.
 - Rust AST indexing currently covers Rust declarations only; other languages remain in the source snapshot without language-specific AST parsing.
-- Shell/process execution, incremental patch-based editing, automated test/diagnostic loops, MCP, browser integration, GUI, and TUI remain future implementation phases.
+- Shell/process execution, automated test/diagnostic loops, integrated MCP/browser actions, syntax-aware editor services, GUI patch-review UX, and TUI remain future work.
 - Linux CI is not a substitute for Windows/macOS build tests.
 
 Do not interpret the memory estimate as a guarantee that every GGUF model will fit. Test the exact model, context size and target machine before relying on its resource profile. Context beyond the model's trained length requires suitable RoPE/scaling support and may reduce output quality.

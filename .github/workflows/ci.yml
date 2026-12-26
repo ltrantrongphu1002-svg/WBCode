@@ -30,7 +30,7 @@ jobs:
       - name: Install native GGUF build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y clang libclang-dev cmake ninja-build libomp-dev
+          sudo apt-get install --no-install-recommends -y clang libclang-dev cmake ninja-build libomp-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
@@ -48,6 +48,14 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      - name: Check Tauri desktop application
+        run: cargo check --locked -p wb-gui --features desktop --bin wb-studio
+
+      - name: Validate desktop frontend assets
+        run: |
+          node --check crates/wb-gui/ui/studio.js
+          python3 -m json.tool crates/wb-gui/tauri.conf.json >/dev/null
+
       - name: Run workspace tests
         run: cargo test --locked --workspace
 
@@ -57,6 +65,13 @@ jobs:
           cargo run --locked -p wb-cli -- --help
           cargo run --locked -p wb-cli -- run --help
           cargo run --locked -p wb-cli -- code --help
+          cargo run --locked -p wb-cli -- skills --help
+          cargo run --locked -p wb-cli -- search --help
+          cargo run --locked -p wb-cli -- index --help
+          temp_project="$(mktemp -d)"
+          cargo run --locked -p wb-cli -- skills list --project "$temp_project"
+          cargo run --locked -p wb-cli -- index --project "$temp_project"
+          cargo run --locked -p wb-cli -- search "WB Code" --project "$temp_project"
           cargo run --locked -p wb-cli -- doctor --json
           temp_config="$(mktemp -d)/wb.toml"
           cargo run --locked -p wb-cli -- --config "$temp_config" config init

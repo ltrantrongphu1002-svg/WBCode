@@ -4,11 +4,14 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+
 use anyhow::{Context, Result, ensure};
 use wb_index::RustIndex;
+use wb_skills::SkillStore;
 use wb_tools::{FileSnapshot, is_protected_path};
 
-const MAX_FILES: usize = 80;
+const MAX_FILES: usize = 180;
 const MAX_DISCOVERED_FILES: usize = 2_000;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_FILE_CHARS: usize = 12_000;
@@ -32,6 +35,7 @@ const IGNORED_DIRS: &[&str] = &[
     ".nuxt",
     ".cache",
     "coverage",
+    ".wb",
     "Pods",
     ".idea",
 ];
@@ -54,6 +58,85 @@ const INCLUDED_EXTENSIONS: &[&str] = &[
     "scss", "vue", "svelte",
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectScale {
+    Tiny,
+    Small,
+    Medium,
+    Large,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectProfile {
+    pub scale: ProjectScale,
+    pub discovered_files: usize,
+    pub estimated_source_bytes: u64,
+    pub max_files: usize,
+    pub source_budget_percent: u8,
+    pub skill_budget_percent: u8,
+    pub recommended_roles: usize,
+    pub context_strategy: &'static str,
+}
+
+fn classify_project(file_count: usize, estimated_bytes: u64) -> ProjectProfile {
+    let (
+        scale,
+        max_files,
+        source_budget_percent,
+        skill_budget_percent,
+        recommended_roles,
+        strategy,
+    ) = if file_count <= 40 && estimated_bytes <= 1 * 1024 * 1024 {
+        (
+            ProjectScale::Tiny,
+            180,
+            78,
+            12,
+            2,
+            "Read nearly all source and tests; keep the complete local picture.",
+        )
+    } else if file_count <= 250 && estimated_bytes <= 16 * 1024 * 1024 {
+        (
+            ProjectScale::Small,
+            140,
+            72,
+            15,
+            3,
+            "Broad module scan, dependency manifests, and focused API map.",
+        )
+    } else if file_count <= 1_000 && estimated_bytes <= 128 * 1024 * 1024 {
+        (
+            ProjectScale::Medium,
+            96,
+            65,
+            15,
+            4,
+            "Priority modules plus symbol index; avoid dumping generated or low-value files.",
+        )
+    } else {
+        (
+            ProjectScale::Large,
+            64,
+            55,
+            10,
+            5,
+            "Manifest-first, module/symbol map, then targeted source slices for large repositories.",
+        )
+    };
+
+    ProjectProfile {
+        scale,
+        discovered_files: file_count,
+        estimated_source_bytes: estimated_bytes,
+        max_files,
+        source_budget_percent,
+        skill_budget_percent,
+        recommended_roles,
+        context_strategy: strategy,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ProjectSnapshot {
     pub root: PathBuf,
@@ -63,6 +146,9 @@ pub(crate) struct ProjectSnapshot {
     pub content: String,
     pub rust_index: RustIndex,
     pub file_snapshots: Vec<FileSnapshot>,
+    pub skill_context: String,
+    pub skills_loaded: usize,
+    pub project_profile: ProjectProfile,
 }
 
 struct Collector {
@@ -132,15 +218,31 @@ pub(crate) fn collect_project_snapshot(
         truncated: false,
     };
     collector.walk(&canonical_root, 0)?;
+    let discovered_files = collector.files.len();
+    let estimated_source_bytes = collector
+        .files
+        .iter()
+        .filter_map(|path| fs::metadata(path).ok())
+        .map(|metadata| metadata.len())
+        .fold(0u64, u64::saturating_add);
+    let project_profile = classify_project(discovered_files, estimated_source_bytes);
+
     collector.files.sort_by(|left, right| {
         file_priority(left, &canonical_root)
             .cmp(&file_priority(right, &canonical_root))
             .then_with(|| left.cmp(right))
     });
-    if collector.files.len() > MAX_FILES {
-        collector.files.truncate(MAX_FILES);
+    if collector.files.len() > project_profile.max_files.min(MAX_FILES) {
+        collector
+            .files
+            .truncate(project_profile.max_files.min(MAX_FILES));
         collector.truncated = true;
     }
+
+    let source_budget_bytes =
+        max_total_bytes.saturating_mul(project_profile.source_budget_percent as usize) / 100;
+    let skill_budget_bytes =
+        max_total_bytes.saturating_mul(project_profile.skill_budget_percent as usize) / 100;
 
     let mut content = String::new();
     let mut bytes_included = 0usize;
@@ -186,13 +288,18 @@ pub(crate) fn collect_project_snapshot(
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
+        let rust_index_budget = if project_profile.scale == ProjectScale::Large {
+            MAX_RUST_INDEX_BYTES.saturating_mul(2)
+        } else {
+            MAX_RUST_INDEX_BYTES
+        };
         if path.extension().and_then(|extension| extension.to_str()) == Some("rs")
-            && rust_index_bytes.saturating_add(source.len()) <= MAX_RUST_INDEX_BYTES
+            && rust_index_bytes.saturating_add(source.len()) <= rust_index_budget
         {
             rust_index.index_file(relative.clone(), &source);
             rust_index_bytes = rust_index_bytes.saturating_add(source.len());
         }
-        let remaining = max_total_bytes.saturating_sub(bytes_included);
+        let remaining = source_budget_bytes.saturating_sub(bytes_included);
         if remaining < 128 {
             collector.truncated = true;
             break;
@@ -219,9 +326,9 @@ pub(crate) fn collect_project_snapshot(
         if bytes_included
             .saturating_add(separator_len)
             .saturating_add(excerpt.len())
-            > max_total_bytes
+            > source_budget_bytes
         {
-            let allowed = max_total_bytes.saturating_sub(bytes_included + separator_len);
+            let allowed = source_budget_bytes.saturating_sub(bytes_included + separator_len);
             excerpt = take_utf8_bytes(&excerpt, allowed);
             collector.truncated = true;
         }
@@ -246,11 +353,14 @@ pub(crate) fn collect_project_snapshot(
         bytes_included = bytes_included.saturating_add(separator_len + excerpt.len());
         files_included += 1;
 
-        if bytes_included >= max_total_bytes {
+        if bytes_included >= source_budget_bytes {
             collector.truncated = true;
             break;
         }
     }
+
+    let skill_budget = skill_budget_bytes.clamp(0, MAX_SKILL_CONTEXT_BYTES);
+    let (skill_context, skills_loaded) = collect_skill_context(&canonical_root, skill_budget)?;
 
     Ok(ProjectSnapshot {
         root: canonical_root,
@@ -260,7 +370,51 @@ pub(crate) fn collect_project_snapshot(
         content,
         rust_index,
         file_snapshots,
+        skill_context,
+        skills_loaded,
+        project_profile,
     })
+}
+
+const MAX_SKILL_CONTEXT_BYTES: usize = 16 * 1024;
+const MAX_SKILLS_PER_PROJECT: usize = 6;
+const MAX_SKILL_BYTES: usize = 4 * 1024;
+
+fn collect_skill_context(root: &Path, max_bytes: usize) -> Result<(String, usize)> {
+    let store = SkillStore::for_project(root)?;
+    let summaries = store.list()?;
+    let mut context = String::new();
+    let mut loaded = 0usize;
+
+    for skill in summaries
+        .into_iter()
+        .filter(|item| item.valid)
+        .take(MAX_SKILLS_PER_PROJECT)
+    {
+        let header = format!(
+            "\n\n--- SKILL: {} ---\nDescription: {}\n",
+            skill.name, skill.description
+        );
+        let remaining = max_bytes
+            .saturating_sub(context.len())
+            .saturating_sub(header.len());
+        if remaining < 256 {
+            break;
+        }
+        let body = store.read(&skill.name)?;
+        let excerpt = take_utf8_bytes(&body, remaining.min(MAX_SKILL_BYTES));
+        if excerpt.is_empty() {
+            continue;
+        }
+        context.push_str(&header);
+        context.push_str(&excerpt);
+        if excerpt.len() < body.len() {
+            context.push_str("\n[SKILL INSTRUCTIONS TRUNCATED]");
+        }
+        loaded += 1;
+    }
+
+    Ok((context, loaded))
 }
 
 fn take_utf8_bytes(value: &str, max_bytes: usize) -> String {
@@ -330,6 +484,27 @@ mod tests {
     }
 
     #[test]
+    fn project_profiles_scale_context_strategy_and_role_count() {
+        let tiny = classify_project(18, 512 * 1024);
+        assert_eq!(tiny.scale, ProjectScale::Tiny);
+        assert_eq!(tiny.recommended_roles, 2);
+        assert_eq!(tiny.source_budget_percent, 78);
+
+        let small = classify_project(180, 8 * 1024 * 1024);
+        assert_eq!(small.scale, ProjectScale::Small);
+        assert_eq!(small.recommended_roles, 3);
+
+        let medium = classify_project(700, 70 * 1024 * 1024);
+        assert_eq!(medium.scale, ProjectScale::Medium);
+        assert_eq!(medium.recommended_roles, 4);
+
+        let large = classify_project(1_500, 400 * 1024 * 1024);
+        assert_eq!(large.scale, ProjectScale::Large);
+        assert_eq!(large.max_files, 64);
+        assert_eq!(large.recommended_roles, 5);
+    }
+
+    #[test]
     fn snapshot_includes_source_and_skips_build_artifacts() {
         let root = temp_root();
         fs::create_dir_all(root.join("src")).expect("src should be created");
@@ -350,6 +525,43 @@ mod tests {
         assert!(!snapshot.content.contains("Cargo.lock"));
         assert_eq!(snapshot.files_included, 2);
         fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn snapshot_loads_only_bounded_valid_project_skills() {
+        let root = temp_root();
+        let skills_root = root.join(".wb").join("skills");
+        let skill_dir = skills_root.join("rust-review");
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::create_dir_all(skills_root.join("invalid-skill")).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            [
+                "---",
+                "name: rust-review",
+                "description: Review Rust code for correctness and idiomatic patterns.",
+                "---",
+                "# Review checklist",
+                "Check ownership, error handling, tests, and API compatibility.",
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        fs::write(
+            skills_root.join("invalid-skill").join("SKILL.md"),
+            "not a valid skill manifest",
+        )
+        .unwrap();
+        fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+
+        let snapshot = collect_project_snapshot(&root, 8 * 1024).unwrap();
+        assert_eq!(snapshot.skills_loaded, 1);
+        assert!(snapshot.skill_context.contains("Review Rust code"));
+        assert!(snapshot.skill_context.contains("ownership"));
+        assert!(!snapshot.content.contains("SKILL.md"));
+        assert!(!snapshot.content.contains("Review checklist"));
+        assert!(snapshot.skill_context.len() <= MAX_SKILL_CONTEXT_BYTES);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
