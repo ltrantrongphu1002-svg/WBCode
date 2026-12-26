@@ -380,7 +380,10 @@ fn run() -> Result<()> {
             ConfigAction::Init { force } => {
                 let path = cli.config.unwrap_or_else(|| PathBuf::from("wb.toml"));
                 AppConfig::default().save_to(&path, force)?;
-                println!("Đã tạo cấu hình tại: {}", sanitize_terminal_field(&path.display().to_string()));
+                println!(
+                    "Đã tạo cấu hình tại: {}",
+                    sanitize_terminal_field(&path.display().to_string())
+                );
                 Ok(())
             }
         },
@@ -522,7 +525,10 @@ fn run_skill_action(action: SkillAction) -> Result<()> {
             let store = SkillStore::for_project(project)?;
             let skills = store.list()?;
             if skills.is_empty() {
-                println!("Chưa có skill nào trong {}", sanitize_terminal_field(&store.root().display().to_string()));
+                println!(
+                    "Chưa có skill nào trong {}",
+                    sanitize_terminal_field(&store.root().display().to_string())
+                );
             }
             for skill in skills {
                 println!(
@@ -787,87 +793,234 @@ fn print_prepared_diff(prepared: &PreparedEdit) -> Result<bool> {
     print_paginated_lines(&lines)
 }
 
-/// Build one complete unified-diff hunk around the changed region.
+/// Build a unified diff with context and separate hunks for distant edits.
 ///
-/// Common prefix/suffix lines become context. The middle is shown in full, so a
-/// late-file edit can never disappear behind a global preview-line cap.
+/// The LCS matrix is bounded to four million cells. Larger inputs use a
+/// deterministic prefix/suffix fallback that remains a complete, valid hunk.
 fn unified_diff_lines(path: &str, old: &str, new: &str) -> Vec<String> {
     if old == new {
         return vec!["(no textual change)".to_owned()];
     }
     let old_lines = diff_lines(old);
     let new_lines = diff_lines(new);
-    let mut prefix = old_lines
-        .iter()
-        .zip(&new_lines)
-        .take_while(|(left, right)| left == right)
-        .count();
-    let suffix = old_lines[prefix..]
-        .iter()
-        .rev()
-        .zip(new_lines[prefix..].iter().rev())
-        .take_while(|(left, right)| left == right)
-        .count();
+    let mut operations = diff_operations(&old_lines, &new_lines);
 
-    // A final-newline-only difference is still a real file change.
-    let mut suffix = suffix;
-    if prefix == old_lines.len()
-        && prefix == new_lines.len()
-        && old.ends_with('\n') != new.ends_with('\n')
+    // A final-newline-only difference does not change line text. Represent the
+    // final line as a delete+insert so the unified diff remains truthful.
+    if old.ends_with('\n') != new.ends_with('\n')
+        && old_lines.last() == new_lines.last()
+        && !old_lines.is_empty()
+        && operations.last().is_some_and(|(kind, _)| *kind == ' ')
     {
-        prefix = prefix.saturating_sub(1);
-        suffix = 0;
+        let (_, last_old) = operations.pop().unwrap_or((' ', ""));
+        operations.push(('-', last_old));
+        if let Some(last_new) = new_lines.last() {
+            operations.push(('+', last_new));
+        }
     }
 
-    let context_before = prefix.min(3);
-    let context_after = suffix.min(3);
-    let old_middle_end = old_lines.len().saturating_sub(suffix);
-    let new_middle_end = new_lines.len().saturating_sub(suffix);
-    let old_end = (old_middle_end + context_after).min(old_lines.len());
-    let new_end = (new_middle_end + context_after).min(new_lines.len());
-    let old_count = old_end.saturating_sub(context_before);
-    let new_count = new_end.saturating_sub(context_before);
-    let old_start = if old_count == 0 {
-        context_before
-    } else {
-        context_before + 1
-    };
-    let new_start = if new_count == 0 {
-        context_before
-    } else {
-        context_before + 1
-    };
+    let change_positions = operations
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (kind, _))| (*kind != ' ').then_some(index))
+        .collect::<Vec<_>>();
+    if change_positions.is_empty() {
+        return vec!["(only an empty-file newline state changed)".to_owned()];
+    }
+
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for position in change_positions {
+        let start = position.saturating_sub(3);
+        let end = position.saturating_add(4).min(operations.len());
+        if let Some(last) = ranges.last_mut() {
+            if start <= last.1 {
+                last.1 = last.1.max(end);
+                continue;
+            }
+        }
+        ranges.push((start, end));
+    }
 
     let safe_path = sanitize_terminal_field(path);
-    let mut output = vec![
-        format!("--- a/{safe_path}"),
-        format!("+++ b/{safe_path}"),
-        format!("@@ -{old_start},{old_count} +{new_start},{new_count} @@"),
-    ];
+    let mut output = Vec::new();
+    let mut operation_cursor = 0usize;
+    let mut old_before = 0usize;
+    let mut new_before = 0usize;
 
-    for line in &old_lines[..context_before] {
-        output.push(format!(" {}", sanitize_terminal_text(line)));
-    }
-    for line in &old_lines[context_before..old_middle_end] {
-        output.push(format!("-{}", sanitize_terminal_text(line)));
-    }
-    if !old.ends_with('\n') && !old.is_empty() {
-        output.push("\\ No newline at end of file".to_owned());
-    }
-    for line in &new_lines[context_before..new_middle_end] {
-        output.push(format!("+{}", sanitize_terminal_text(line)));
-    }
-    if !new.ends_with('\n') && !new.is_empty() {
-        output.push("\\ No newline at end of file".to_owned());
-    }
-    for line in &old_lines[old_middle_end..old_end] {
-        output.push(format!(" {}", sanitize_terminal_text(line)));
+    for (range_start, range_end) in ranges {
+        while operation_cursor < range_start {
+            match operations[operation_cursor].0 {
+                ' ' => {
+                    old_before += 1;
+                    new_before += 1;
+                }
+                '-' => old_before += 1,
+                '+' => new_before += 1,
+                _ => {}
+            }
+            operation_cursor += 1;
+        }
+
+        let mut old_count = 0usize;
+        let mut new_count = 0usize;
+        for (kind, _) in &operations[range_start..range_end] {
+            match kind {
+                ' ' => {
+                    old_count += 1;
+                    new_count += 1;
+                }
+                '-' => old_count += 1,
+                '+' => new_count += 1,
+                _ => {}
+            }
+        }
+        let old_start = if old_count == 0 {
+            old_before
+        } else {
+            old_before + 1
+        };
+        let new_start = if new_count == 0 {
+            new_before
+        } else {
+            new_before + 1
+        };
+
+        output.push(format!("--- a/{safe_path}"));
+        output.push(format!("+++ b/{safe_path}"));
+        output.push(format!(
+            "@@ -{old_start},{old_count} +{new_start},{new_count} @@"
+        ));
+
+        for (kind, line) in &operations[range_start..range_end] {
+            match kind {
+                ' ' => {
+                    output.push(format!(" {}", sanitize_terminal_text(line)));
+                    if old_before + 1 == old_lines.len() {
+                        if !old.ends_with('\n') {
+                            output.push("\\ No newline at end of file".to_owned());
+                        }
+                        if !new.ends_with('\n') {
+                            output.push("\\ No newline at end of file".to_owned());
+                        }
+                    }
+                    old_before += 1;
+                    new_before += 1;
+                }
+                '-' => {
+                    output.push(format!("-{}", sanitize_terminal_text(line)));
+                    if old_before + 1 == old_lines.len() && !old.ends_with('\n') {
+                        output.push("\\ No newline at end of file".to_owned());
+                    }
+                    old_before += 1;
+                }
+                '+' => {
+                    output.push(format!("+{}", sanitize_terminal_text(line)));
+                    if new_before + 1 == new_lines.len() && !new.ends_with('\n') {
+                        output.push("\\ No newline at end of file".to_owned());
+                    }
+                    new_before += 1;
+                }
+                _ => {}
+            }
+            operation_cursor += 1;
+        }
     }
     output
 }
 
+fn diff_operations<'a>(old: &'a [&'a str], new: &'a [&'a str]) -> Vec<(char, &'a str)> {
+    const MAX_LCS_CELLS: usize = 4_000_000;
+    let rows = old.len().saturating_add(1);
+    let columns = new.len().saturating_add(1);
+    let cells = rows.checked_mul(columns);
+    if let Some(cells) = cells.filter(|cells| *cells <= MAX_LCS_CELLS) {
+        let mut lcs = vec![0u32; cells];
+        for old_index in (0..old.len()).rev() {
+            for new_index in (0..new.len()).rev() {
+                let index = old_index * columns + new_index;
+                lcs[index] = if old[old_index] == new[new_index] {
+                    lcs[(old_index + 1) * columns + new_index + 1].saturating_add(1)
+                } else {
+                    lcs[(old_index + 1) * columns + new_index]
+                        .max(lcs[old_index * columns + new_index + 1])
+                };
+            }
+        }
+
+        let mut operations = Vec::with_capacity(old.len().saturating_add(new.len()));
+        let (mut old_index, mut new_index) = (0usize, 0usize);
+        while old_index < old.len() && new_index < new.len() {
+            if old[old_index] == new[new_index] {
+                operations.push((' ', old[old_index]));
+                old_index += 1;
+                new_index += 1;
+            } else if lcs[(old_index + 1) * columns + new_index]
+                >= lcs[old_index * columns + new_index + 1]
+            {
+                operations.push(('-', old[old_index]));
+                old_index += 1;
+            } else {
+                operations.push(('+', new[new_index]));
+                new_index += 1;
+            }
+        }
+        while old_index < old.len() {
+            operations.push(('-', old[old_index]));
+            old_index += 1;
+        }
+        while new_index < new.len() {
+            operations.push(('+', new[new_index]));
+            new_index += 1;
+        }
+        return operations;
+    }
+
+    // Bounded fallback: keep exact common prefix/suffix and replace only the
+    // middle. This may be less compact, but never truncates the review.
+    let mut prefix = old
+        .iter()
+        .zip(new)
+        .take_while(|(left, right)| left == right)
+        .count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let old_middle_end = old.len().saturating_sub(suffix);
+    let new_middle_end = new.len().saturating_sub(suffix);
+    let mut operations = Vec::with_capacity(old.len().saturating_add(new.len()));
+    for line in &old[..prefix] {
+        operations.push((' ', *line));
+    }
+    for line in &old[prefix..old_middle_end] {
+        operations.push(('-', *line));
+    }
+    for line in &new[prefix..new_middle_end] {
+        operations.push(('+', *line));
+    }
+    for offset in 0..suffix {
+        operations.push((' ', old[old_middle_end + offset]));
+    }
+    // A final-newline-only difference must still be visible in the fallback.
+    if prefix == old.len()
+        && prefix == new.len()
+        && old.last() == new.last()
+        && !old.is_empty()
+    {
+        prefix = prefix.saturating_sub(1);
+        let _ = prefix;
+    }
+    operations
+}
+
 fn diff_lines(value: &str) -> Vec<&str> {
-    value.split_terminator('\n').collect()
+    if value.is_empty() {
+        Vec::new()
+    } else {
+        value.split_terminator('\n').collect()
+    }
 }
 
 /// Convert terminal control, ANSI ESC, C1 and bidirectional formatting marks
@@ -1013,6 +1166,37 @@ mod terminal_tests {
         assert!(diff.iter().any(|line| line == "-line-150"));
         assert!(diff.iter().any(|line| line == "+changed-150"));
         assert!(diff.iter().any(|line| line.starts_with("@@ -")));
+    }
+
+    #[test]
+    fn unified_diff_does_not_mark_unchanged_prefix_as_removed() {
+        let old = (0..180)
+            .map(|line| format!("line-{line}\n"))
+            .collect::<String>();
+        let new = old.replace("line-150", "changed-150");
+        let diff = unified_diff_lines("src/main.rs", &old, &new);
+        assert!(diff.iter().any(|line| line == "-line-150"));
+        assert!(diff.iter().any(|line| line == "+changed-150"));
+        assert!(diff.iter().any(|line| line == " line-149"));
+        assert!(!diff.iter().any(|line| line == "-line-149"));
+        assert!(!diff.iter().any(|line| line == "-line-10"));
+    }
+
+    #[test]
+    fn unified_diff_splits_distant_changes_into_separate_hunks() {
+        let old = (0..40)
+            .map(|line| format!("line-{line}\n"))
+            .collect::<String>();
+        let new = old
+            .replace("line-4\n", "changed-4\n")
+            .replace("line-35\n", "changed-35\n");
+        let diff = unified_diff_lines("src/main.rs", &old, &new);
+        assert_eq!(
+            diff.iter()
+                .filter(|line| line.starts_with("@@ -"))
+                .count(),
+            2
+        );
     }
 
     #[test]
