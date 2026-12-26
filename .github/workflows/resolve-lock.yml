@@ -1,0 +1,32 @@
+name: Temporary lockfile resolver
+
+on:
+  push:
+    branches:
+      - feat/studio-ui-skills
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
+      - name: Resolve lockfile for review
+        run: |
+          cargo generate-lockfile
+          cargo metadata --locked --format-version 1 --no-deps >/dev/null
+      - name: Upload lockfile for manual review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: WBCode-Cargo-lock-reviewed
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 2
