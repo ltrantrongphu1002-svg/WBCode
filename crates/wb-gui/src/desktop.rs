@@ -15,6 +15,7 @@ use wb_orchestrator::{
     AgentRole, CodeWorkflowOptions, collect_project_context, propose_file_edits, run_code_workflow,
 };
 use wb_skills::{SkillInstallResult, SkillScanReport, SkillStore, SkillSummary};
+use wb_search::{index_project as build_local_index, search_local as local_search, search_web as web_search, LocalSearchResult, ProjectIndexInfo, WebSearchResponse};
 use wb_tools::{EditOperation, ExpectedFileState, FileEdit, PreparedEdit, Workspace};
 
 #[derive(Default)]
@@ -647,8 +648,8 @@ async fn implement_task(
     if request_id.is_empty() || request_id.len() > 128 {
         return Err("invalid request id".to_owned());
     }
-    if !(1..=5).contains(&agent_count) {
-        return Err("agent count must be between 1 and 5".to_owned());
+    if agent_count != 0 && !(1..=5).contains(&agent_count) {
+        return Err("agent count must be Auto (0) or between 1 and 5".to_owned());
     }
     if !(64..=2_048).contains(&agent_tokens) {
         return Err("agent tokens must be between 64 and 2048".to_owned());
@@ -741,6 +742,36 @@ fn cancel_implementation(request_id: String, state: State<'_, StudioState>) -> R
         *pending = None;
     }
     Ok(())
+}
+
+
+#[tauri::command]
+fn index_project(state: State<'_, StudioState>) -> Result<ProjectIndexInfo, String> {
+    build_local_index(current_project(&state)?).map_err(|error| format!("{error:#}"))
+}
+
+#[tauri::command]
+fn search_local(
+    query: String,
+    limit: usize,
+    state: State<'_, StudioState>,
+) -> Result<Vec<LocalSearchResult>, String> {
+    local_search(current_project(&state)?, &query, limit)
+        .map_err(|error| format!("{error:#}"))
+}
+
+#[tauri::command]
+async fn search_web(
+    query: String,
+    offline: bool,
+    state: State<'_, StudioState>,
+) -> Result<WebSearchResponse, String> {
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        web_search(project, &query, offline).map_err(|error| format!("{error:#}"))
+    })
+    .await
+    .map_err(|error| format!("web search task failed: {error}"))?
 }
 
 #[tauri::command]
@@ -874,6 +905,9 @@ pub fn run() {
             implement_task,
             apply_implementation,
             cancel_implementation,
+            index_project,
+            search_local,
+            search_web,
             skills_list,
             skills_read,
             skills_scan,

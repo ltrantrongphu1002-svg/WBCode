@@ -211,8 +211,8 @@ pub(crate) fn collect_project_snapshot(
             .cmp(&file_priority(right, &canonical_root))
             .then_with(|| left.cmp(right))
     });
-    if collector.files.len() > project_profile.max_files {
-        collector.files.truncate(project_profile.max_files);
+    if collector.files.len() > project_profile.max_files.min(MAX_FILES) {
+        collector.files.truncate(project_profile.max_files.min(MAX_FILES));
         collector.truncated = true;
     }
 
@@ -305,9 +305,9 @@ pub(crate) fn collect_project_snapshot(
         if bytes_included
             .saturating_add(separator_len)
             .saturating_add(excerpt.len())
-            > max_total_bytes
+            > source_budget_bytes
         {
-            let allowed = max_total_bytes.saturating_sub(bytes_included + separator_len);
+            let allowed = source_budget_bytes.saturating_sub(bytes_included + separator_len);
             excerpt = take_utf8_bytes(&excerpt, allowed);
             collector.truncated = true;
         }

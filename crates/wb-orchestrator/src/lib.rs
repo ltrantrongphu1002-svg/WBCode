@@ -310,7 +310,6 @@ impl From<ProjectSnapshot> for ProjectContext {
             content: snapshot.content,
             rust_index: snapshot.rust_index,
             file_snapshots: snapshot.file_snapshots,
-            project_profile: snapshot.project_profile,
             skill_context: snapshot.skill_context,
             skills_loaded: snapshot.skills_loaded,
             project_profile: snapshot.project_profile,

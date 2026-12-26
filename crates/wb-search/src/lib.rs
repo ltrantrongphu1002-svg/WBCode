@@ -450,21 +450,26 @@ fn decode_html_entities(value: &str) -> String {
 
 fn unwrap_duckduckgo_redirect(value: &str) -> Option<String> {
     let value = value.replace("&amp;", "&");
-    if value.starts_with("https://") || value.starts_with("//") {
-        return Some(if value.starts_with("//") {
-            format!("https:{value}")
-        } else {
-            value
-        });
-    }
-    let query = value.split_once('?')?.1;
-    for pair in query.split('&') {
-        let (key, value) = pair.split_once('=')?;
-        if key == "uddg" {
-            return percent_decode(value);
+    let absolute = if value.starts_with("//") {
+        format!("https:{value}")
+    } else {
+        value
+    };
+    let remainder = absolute.strip_prefix("https://")?;
+    let (authority, path_and_query) = remainder.split_once('/')?;
+    if authority.eq_ignore_ascii_case("duckduckgo.com") && path_and_query.starts_with("l/") {
+        let query = path_and_query.split_once('?')?.1;
+        for pair in query.split('&') {
+            let Some((key, value)) = pair.split_once('=') else {
+                continue;
+            };
+            if key == "uddg" {
+                return percent_decode(value);
+            }
         }
+        return None;
     }
-    None
+    Some(absolute)
 }
 
 /// Only public HTTPS destinations are exposed to the UI; WB Code never fetches result URLs.
@@ -477,10 +482,24 @@ pub fn sanitize_public_url(value: &str) -> Option<String> {
     };
     let remainder = value.strip_prefix("https://")?;
     let authority = remainder.split(['/', '?', '#']).next()?;
-    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains('\\')
+        || authority.starts_with('[')
+        || authority.ends_with('.')
+    {
         return None;
     }
-    let host = authority.split(':').next()?.to_ascii_lowercase();
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => {
+            if port.is_empty() || port != "443" || port.contains(':') {
+                return None;
+            }
+            (host, Some(port))
+        }
+        None => (authority, None),
+    };
+    let host = host.to_ascii_lowercase();
     if host.is_empty()
         || host == "localhost"
         || host.ends_with(".localhost")
@@ -489,14 +508,23 @@ pub fn sanitize_public_url(value: &str) -> Option<String> {
         || host.ends_with(".lan")
         || host.ends_with(".home")
         || host.parse::<IpAddr>().is_ok()
+        || host.chars().any(|character| {
+            !(character.is_ascii_alphanumeric() || character == '.' || character == '-')
+        })
     {
         return None;
     }
-    if let Some(port) = authority.strip_prefix(&host).and_then(|tail| tail.strip_prefix(':')) {
-        let port = port.split('/').next()?.split('?').next()?.split('#').next()?;
-        if !port.is_empty() && port != "443" {
-            return None;
-        }
+    let labels = host.split('.').collect::<Vec<_>>();
+    if labels.len() < 2
+        || labels.iter().any(|label| {
+            label.is_empty()
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || label.len() > 63
+        })
+        || port.is_some_and(|port| port != "443")
+    {
+        return None;
     }
     Some(value)
 }
@@ -704,6 +732,28 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("wb-search-test-{}-{nonce}", std::process::id()))
+    }
+
+
+    #[test]
+    fn url_filter_rejects_ipv6_private_and_nonstandard_hosts() {
+        assert!(sanitize_public_url("https://[::1]/admin").is_none());
+        assert!(sanitize_public_url("https://[fd00::1]/private").is_none());
+        assert!(sanitize_public_url("https://10.0.0.5/metadata").is_none());
+        assert!(sanitize_public_url("https://example.com:8443/").is_none());
+        assert!(sanitize_public_url("https://-bad.example/").is_none());
+        assert!(sanitize_public_url("https://example..com/").is_none());
+    }
+
+    #[test]
+    fn duckduckgo_redirect_urls_are_unwrapped_before_validation() {
+        let raw = "//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.rs%2Fureq%2Flatest&rut=abc";
+        let decoded = unwrap_duckduckgo_redirect(raw).unwrap();
+        assert_eq!(decoded, "https://docs.rs/ureq/latest");
+        assert_eq!(
+            sanitize_public_url(&decoded).as_deref(),
+            Some("https://docs.rs/ureq/latest")
+        );
     }
 
     #[test]

@@ -19,3 +19,4 @@ wb-tools = { path = "../wb-tools" }
 
 wb-index = { path = "../wb-index" }
 wb-skills = { path = "../wb-skills" }
+serde.workspace = true
