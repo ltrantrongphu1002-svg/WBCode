@@ -4019,6 +4019,7 @@ dependencies = [
  "anyhow",
  "encoding_rs",
  "llama-cpp-4",
+ "serde_json",
  "sysinfo",
  "tracing",
 ]
