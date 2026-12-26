@@ -569,8 +569,7 @@ fn excerpt_for(content: &str, terms: &[String]) -> String {
     let start = content
         .char_indices()
         .map(|(index, _)| index)
-        .filter(|index| *index <= position)
-        .next_back()
+        .rfind(|index| *index <= position)
         .unwrap_or(0);
     let mut excerpt: String = content[start..]
         .chars()
@@ -731,7 +730,7 @@ fn write_atomic(temp: &Path, target: &Path, bytes: &[u8]) -> Result<()> {
     drop(file);
     match fs::rename(temp, target) {
         Ok(()) => Ok(()),
-        Err(error) if target.exists() => {
+        Err(_error) if target.exists() => {
             let _ = fs::remove_file(temp);
             Ok(())
         }
