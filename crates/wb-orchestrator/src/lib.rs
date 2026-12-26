@@ -241,7 +241,7 @@ RUST AST SYMBOL INDEX
 
 PROJECT SNAPSHOT
 Snapshot root: {root}
-Project scale: {scale}
+Project scale: {scale:?}
 Discovery profile: {strategy}
 Included files: {files}
 Snapshot truncated: {truncated}
@@ -259,7 +259,7 @@ Return the JSON object now.
         root = snapshot.root.display(),
         symbol_index = symbol_index,
         files = snapshot.files_included,
-        scale = format!("{:?}", snapshot.project_profile.scale),
+        scale = snapshot.project_profile.scale,
         strategy = snapshot.project_profile.context_strategy,
         truncated = snapshot.truncated,
         source = snapshot.content,
@@ -273,7 +273,7 @@ Return the JSON object now.
         ..GenerationOptions::default()
     };
     let mut response = String::new();
-    let stats = model.generate_chat(&system_prompt, &user_prompt, generation, |chunk| {
+    let stats = model.generate_chat(system_prompt, &user_prompt, generation, |chunk| {
         response.push_str(chunk);
         Ok(())
     })?;
