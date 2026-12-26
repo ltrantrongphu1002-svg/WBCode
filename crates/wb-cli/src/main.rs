@@ -172,11 +172,20 @@ enum SkillAction {
         #[arg(long, default_value = ".")]
         project: PathBuf,
     },
-    /// Download a skill folder from GitHub. The folder must contain SKILL.md.
+    /// Scan a GitHub skill bundle without installing it.
+    Scan {
+        source: String,
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
+    /// Scan and install a skill. Review findings require --allow-review.
     Install {
         source: String,
         #[arg(long, default_value = ".")]
         project: PathBuf,
+        /// Explicitly permit bundles with warning-only findings after reviewing the report.
+        #[arg(long)]
+        allow_review: bool,
     },
     /// Print the complete SKILL.md for one installed skill.
     Show {
@@ -338,6 +347,31 @@ fn run() -> Result<()> {
     }
 }
 
+
+fn print_skill_scan_report(report: &wb_skills::SkillScanReport) {
+    println!("WB Code — Skill Security Gate");
+    println!("Skill: {} — {}", report.name, report.description);
+    println!("Repository: {}", report.repository);
+    println!("Path: {}", report.source_path);
+    println!("Pinned revision: {}", report.revision);
+    println!("Files: {} | Size: {} bytes", report.file_count, report.total_bytes);
+    println!("Decision: {:?}", report.decision);
+    if report.findings.is_empty() {
+        println!("Findings: none detected by current static rules.");
+    }
+    for finding in &report.findings {
+        println!(
+            "[{:?}] {}:{} — {} ({})",
+            finding.severity,
+            finding.path,
+            finding.line,
+            finding.message,
+            finding.rule_id
+        );
+    }
+    println!("Disclaimer: {}", report.disclaimer);
+}
+
 fn run_skill_action(action: SkillAction) -> Result<()> {
     match action {
         SkillAction::List { project } => {
@@ -359,15 +393,29 @@ fn run_skill_action(action: SkillAction) -> Result<()> {
             }
             Ok(())
         }
-        SkillAction::Install { source, project } => {
+        SkillAction::Scan { source, project } => {
             let store = SkillStore::for_project(project)?;
-            let metadata = store.install_github(&source)?;
+            let report = store.scan_github(&source)?;
+            print_skill_scan_report(&report);
+            anyhow::ensure!(
+                report.decision != wb_skills::SkillDecision::Blocked,
+                "Skill Security Gate đã chặn bundle này"
+            );
+            Ok(())
+        }
+        SkillAction::Install {
+            source,
+            project,
+            allow_review,
+        } => {
+            let store = SkillStore::for_project(project)?;
+            let installed = store.install_github(&source, None, allow_review)?;
+            print_skill_scan_report(&installed.report);
             println!(
                 "Đã cài skill '{}' vào {}",
-                metadata.name,
+                installed.metadata.name,
                 store.root().display()
             );
-            println!("{}", metadata.description);
             println!("Scripts và tài nguyên được lưu dưới dạng dữ liệu, không tự chạy.");
             Ok(())
         }

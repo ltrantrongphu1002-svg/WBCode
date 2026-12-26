@@ -14,7 +14,7 @@ use wb_llm::{GenerationOptions, LocalModel, RuntimeOptions};
 use wb_orchestrator::{
     AgentRole, CodeWorkflowOptions, collect_project_context, propose_file_edits, run_code_workflow,
 };
-use wb_skills::{SkillStore, SkillSummary};
+use wb_skills::{SkillInstallResult, SkillScanReport, SkillStore, SkillSummary};
 use wb_tools::{EditOperation, ExpectedFileState, FileEdit, PreparedEdit, Workspace};
 
 #[derive(Default)]
@@ -758,16 +758,22 @@ fn skills_read(name: String, state: State<'_, StudioState>) -> Result<String, St
 }
 
 #[tauri::command]
-fn skills_install(source: String, state: State<'_, StudioState>) -> Result<SkillSummary, String> {
-    let meta = SkillStore::for_project(current_project(&state)?)
-        .and_then(|store| store.install_github(&source))
-        .map_err(|error| format!("{error:#}"))?;
-    Ok(SkillSummary {
-        name: meta.name,
-        description: meta.description,
-        valid: true,
-        warning: None,
-    })
+fn skills_scan(source: String, state: State<'_, StudioState>) -> Result<SkillScanReport, String> {
+    SkillStore::for_project(current_project(&state)?)
+        .and_then(|store| store.scan_github(&source))
+        .map_err(|error| format!("{error:#}"))
+}
+
+#[tauri::command]
+fn skills_install(
+    source: String,
+    expected_revision: String,
+    allow_review: bool,
+    state: State<'_, StudioState>,
+) -> Result<SkillInstallResult, String> {
+    SkillStore::for_project(current_project(&state)?)
+        .and_then(|store| store.install_github(&source, Some(&expected_revision), allow_review))
+        .map_err(|error| format!("{error:#}"))
 }
 
 #[tauri::command]
@@ -870,6 +876,7 @@ pub fn run() {
             cancel_implementation,
             skills_list,
             skills_read,
+            skills_scan,
             skills_install,
             skills_remove
         ])
