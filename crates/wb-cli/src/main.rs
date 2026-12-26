@@ -504,7 +504,9 @@ fn run_search(
         let web = search_web(&project, query, offline)?;
         println!(
             "Status: {} | Cached: {} | Stale: {}",
-            web.status, web.from_cache, web.stale
+            sanitize_terminal_field(&web.status),
+            web.from_cache,
+            web.stale
         );
         for result in web.results {
             println!(
@@ -600,7 +602,7 @@ fn run_code_task(
     }
     eprintln!(
         "Đang nạp đúng một model GGUF trên CPU: {}",
-        model_path.display()
+        sanitize_terminal_field(&model_path.display().to_string())
     );
     let mut model = LocalModel::load(&model_path, runtime_options)?;
     let info = model.info();
