@@ -84,6 +84,55 @@ pub(crate) fn estimate_memory(
     })
 }
 
+/// Choose the largest context that fits both the cooperative process budget and
+/// RAM still available after loading model weights. The estimate is monotonic
+/// in context length for the standard-attention KV-cache formula used here.
+pub(crate) fn select_context_tokens(
+    baseline_rss_bytes: u64,
+    rss_after_load_bytes: u64,
+    weight_bytes: u64,
+    shape: ModelShape,
+    trained_context_tokens: u32,
+    memory_budget_bytes: u64,
+    available_after_load_bytes: u64,
+) -> Result<u32> {
+    ensure!(
+        trained_context_tokens >= 128,
+        "model training context must be at least 128 tokens"
+    );
+
+    let fits = |context_tokens: u32| -> Result<bool> {
+        let estimate = estimate_memory(baseline_rss_bytes, weight_bytes, shape, context_tokens)?;
+        let projected_after_load = rss_after_load_bytes
+            .saturating_add(estimate.kv_cache_bytes)
+            .saturating_add(estimate.runtime_reserve_bytes);
+        let projected = estimate.projected_process_bytes.max(projected_after_load);
+        let kv_and_reserve = estimate
+            .kv_cache_bytes
+            .saturating_add(estimate.runtime_reserve_bytes);
+        Ok(projected <= memory_budget_bytes && kv_and_reserve <= available_after_load_bytes)
+    };
+
+    let mut low = 128u32;
+    let mut high = trained_context_tokens;
+    let mut best = None;
+    while low <= high {
+        let middle = low + (high - low) / 2;
+        if fits(middle)? {
+            best = Some(middle);
+            low = middle.saturating_add(1);
+        } else {
+            high = middle - 1;
+        }
+    }
+
+    best.ok_or_else(|| {
+        anyhow::anyhow!(
+            "even the minimum 128-token context does not fit the configured memory budget and currently available RAM"
+        )
+    })
+}
+
 /// Read the current process resident set size, in bytes.
 pub(crate) fn current_process_rss_bytes() -> Result<u64> {
     let pid =
@@ -173,6 +222,72 @@ mod tests {
         let estimate = estimate_memory(0, 1024 * MIB, shape(), 32_768)
             .expect("valid long context should estimate");
         assert_eq!(estimate.runtime_reserve_bytes, estimate.kv_cache_bytes / 5);
+    }
+
+    #[test]
+    fn auto_context_selects_largest_context_that_fits_ram() {
+        let shape = ModelShape {
+            layers: 1,
+            embedding_dimensions: 64,
+            attention_heads: 4,
+            kv_heads: 2,
+        };
+        let baseline = 2 * MIB;
+        let rss_after_load = 4 * MIB;
+        let weights = 16 * MIB;
+        let available = MIN_RUNTIME_RESERVE_BYTES + 128 * 512;
+        let selected = select_context_tokens(
+            baseline,
+            rss_after_load,
+            weights,
+            shape,
+            4096,
+            2 * 1024 * MIB,
+            available,
+        )
+        .expect("the 512-token context should fit");
+        assert_eq!(selected, 512);
+    }
+
+    #[test]
+    fn auto_context_fails_when_even_minimum_does_not_fit() {
+        let shape = ModelShape {
+            layers: 1,
+            embedding_dimensions: 64,
+            attention_heads: 4,
+            kv_heads: 2,
+        };
+        let result = select_context_tokens(
+            MIB,
+            2 * MIB,
+            16 * MIB,
+            shape,
+            4096,
+            64 * MIB,
+            MIN_RUNTIME_RESERVE_BYTES - 1,
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn auto_context_is_capped_by_the_training_context() {
+        let shape = ModelShape {
+            layers: 1,
+            embedding_dimensions: 64,
+            attention_heads: 4,
+            kv_heads: 2,
+        };
+        let selected = select_context_tokens(
+            MIB,
+            2 * MIB,
+            16 * MIB,
+            shape,
+            512,
+            2 * 1024 * MIB,
+            2 * 1024 * MIB,
+        )
+        .expect("training limit should fit");
+        assert_eq!(selected, 512);
     }
 
     #[test]
