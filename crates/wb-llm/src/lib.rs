@@ -580,7 +580,9 @@ impl ChatBackend for LocalModel {
         generation: GenerationOptions,
         on_chunk: &mut dyn FnMut(&str) -> Result<()>,
     ) -> Result<GenerationStats> {
-        self.generate_chat(system_prompt, user_prompt, generation, |chunk| on_chunk(chunk))
+        self.generate_chat(system_prompt, user_prompt, generation, |chunk| {
+            on_chunk(chunk)
+        })
     }
 }
 
