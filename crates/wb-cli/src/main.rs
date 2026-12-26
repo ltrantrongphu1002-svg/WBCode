@@ -110,7 +110,7 @@ enum Commands {
         #[arg(long, default_value = ".")]
         project: PathBuf,
 
-        /// Number of coding agents to use (1-5, default 5).
+        /// Number of coding roles (1-5), or zero to auto-select from project size.
         #[arg(long, default_value_t = 0)]
         agents: usize,
 

@@ -66,8 +66,12 @@ jobs:
           cargo run --locked -p wb-cli -- run --help
           cargo run --locked -p wb-cli -- code --help
           cargo run --locked -p wb-cli -- skills --help
+          cargo run --locked -p wb-cli -- search --help
+          cargo run --locked -p wb-cli -- index --help
           temp_project="$(mktemp -d)"
           cargo run --locked -p wb-cli -- skills list --project "$temp_project"
+          cargo run --locked -p wb-cli -- index --project "$temp_project"
+          cargo run --locked -p wb-cli -- search "WB Code" --project "$temp_project"
           cargo run --locked -p wb-cli -- doctor --json
           temp_config="$(mktemp -d)/wb.toml"
           cargo run --locked -p wb-cli -- --config "$temp_config" config init

@@ -36,7 +36,7 @@ The foundation and local inference slice provide a Cargo workspace, validated co
 - `wb-gui` has a lightweight Tauri 2 desktop shell with Explorer, text editor, safe save/create, quick-open, Skills manager and a single local GGUF streaming chat panel. The model lives on one dedicated worker thread; inference is serial and CPU-only.
 - GitHub Actions checks formatting, Clippy, tests, CLI smoke tests, RustSec advisories, and the single-model architecture rule.
 
-`wb-agent` implements up to five sequential coding roles; `wb-orchestrator` supplies the shared read-only source snapshot and injects AST-derived Rust symbol locations into each role's context. The same loaded model also proposes structured edits, which `wb-tools` validates and previews before the CLI requests explicit approval. Rust indexing is bounded to 2 MiB of source input per scan; invalid Rust files are skipped and counted. The remaining memory, search, MCP, browser, safety and TUI crates remain separate capability work; none may load another model.
+`wb-agent` implements up to five sequential coding roles; `wb-orchestrator` supplies the shared read-only source snapshot and injects AST-derived Rust symbol locations into each role's context. The same loaded model also proposes structured edits, which `wb-tools` validates and previews before the CLI requests explicit approval. Rust indexing is bounded to 2 MiB of source input per scan; invalid Rust files are skipped and counted. The remaining memory, MCP, browser, safety and TUI crates remain separate capability work; none may load another model.
 
 ## Requirements
 
@@ -58,6 +58,8 @@ cargo run -p wb-cli -- config show
 cargo run -p wb-cli -- run --help
 cargo run -p wb-cli -- code --help
 cargo run -p wb-cli -- skills --help
+cargo run -p wb-cli -- search --help
+cargo run -p wb-cli -- index --help
 ```
 
 Run the one local GGUF model on CPU (download model weights separately and review their license):
@@ -138,8 +140,27 @@ wb skills show rust-review --project .
 wb skills remove rust-review --project .
 ```
 
-Skills are stored under `.wb/skills/`. WB Code validates the required `name` and `description` frontmatter, requires the skill name to match its folder, rejects hidden/path-traversal segments and symlinks, accepts only bounded text files, and installs atomically without overwriting an existing skill. A bundle is capped at 128 files and 2 MiB total; the `SKILL.md` manifest is capped at 128 KiB. Installed instructions are included in coding context with per-skill and total byte budgets. They are treated as untrusted reference guidance and cannot override the user's task or security rules. Scripts/resources are not executed.
+Skills are stored under `.wb/skills/`. `wb skills scan` resolves mutable branches to an immutable commit SHA, downloads bounded text files into memory, and runs static heuristics before writing anything. Prompt override, secret-exfiltration, destructive commands, and encoded/dynamic execution patterns can block installation; script assets trigger review. `wb skills install` only installs a clean bundle, or a warning-only bundle after explicit `--allow-review`, and pins the reviewed commit. This is a static heuristic gate, not antivirus or proof of safety. Bundles are capped at 128 files and 2 MiB; symlinks, hidden paths and binary assets are rejected. Scripts/resources are never automatically executed. Installed instructions are untrusted and lower priority than user/security instructions.
 
+## Offline search and project scale
+
+Build a local project index and search source/documents without a network connection:
+
+```sh
+wb index --project .
+wb search "authentication middleware" --project .
+```
+
+Search the web explicitly when connected, or use only cached web results while offline:
+
+```sh
+wb search "Rust ureq redirect configuration" --web --project .
+wb search "Rust ureq redirect configuration" --web --offline --project .
+```
+
+The local index is stored under `.wb/search/`, skips protected credential/secret paths, symlinks and generated folders, and is bounded by file count and bytes. Web results use an HTTPS search provider, are filtered to public HTTPS destinations and cached locally for offline reuse. WB Code does not fetch result pages automatically or execute their content. Offline mode never attempts a network request; without a cached query it reports that no offline result is available.
+
+Coding workflows classify repositories as Tiny, Small, Medium or Large from discovered source-file count and estimated source size. The scan budget, selected source files, Rust symbol indexing budget, Skills context budget and recommended sequential coding roles adapt to the profile. Use `--agents 0` (default) for automatic role selection or explicitly request 1–5 roles with `--agents`.
 ## WB Studio desktop
 
 WB Studio is a Tauri 2 desktop application using the operating system WebView rather than bundling Chromium. Its UI is static HTML/CSS/JavaScript without a large frontend framework or CDN dependency. The desktop shell includes project Explorer, bounded text-file editor, exact-version saves, file creation, quick-open (`Ctrl+P`), and Agent Skills management. The assistant can load exactly one user-selected GGUF model on CPU and stream coding chat from that same runtime. Chat context includes a bounded project snapshot, the Rust AST index, and installed Skills. Model generations are serialized by one worker thread.
@@ -188,7 +209,7 @@ The Balanced/Power recommendation remains a heuristic. The CPU GGUF runtime adds
 | `wb-orchestrator` | Codebase snapshot and single-model coding-agent workflow |
 | `wb-memory` | Working/project/long-term memory; data store only, no embedding model |
 | `wb-tools` | Project-scoped UTF-8 reads, previews, and guarded create/replace; no shell execution |
-| `wb-search` | Search retrieval and source verification; no search/reranker model |
+| `wb-search` | Bounded offline project index, local source search, safe HTTPS web search and cache; no search/reranker model |
 | `wb-index` | Rust AST/symbol index and bounded local lookup; no embedding model |
 | `wb-skills` | Project-local Agent Skills discovery and secure GitHub folder installer; no skill execution |
 | `wb-mcp` | MCP client/server |
