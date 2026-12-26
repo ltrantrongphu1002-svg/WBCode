@@ -387,8 +387,14 @@ impl LocalModel {
         F: FnMut(&str) -> Result<()>,
     {
         generation.validate()?;
-        ensure!(!system_prompt.trim().is_empty(), "system prompt must not be empty");
-        ensure!(!user_prompt.trim().is_empty(), "user prompt must not be empty");
+        ensure!(
+            !system_prompt.trim().is_empty(),
+            "system prompt must not be empty"
+        );
+        ensure!(
+            !user_prompt.trim().is_empty(),
+            "user prompt must not be empty"
+        );
 
         let messages_json = serde_json::json!([
             {"role": "system", "content": system_prompt},
@@ -669,7 +675,11 @@ mod tests {
         let decoded: serde_json::Value =
             serde_json::from_str(&serialized).expect("chat messages must remain valid JSON");
         assert_eq!(decoded[1]["content"], user);
-        assert!(decoded[1]["content"].as_str().is_some_and(|text| text.contains("<|im_start|>")));
+        assert!(
+            decoded[1]["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("<|im_start|>"))
+        );
     }
 
     #[test]
