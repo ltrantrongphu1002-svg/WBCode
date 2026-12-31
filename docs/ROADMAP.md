@@ -1,6 +1,6 @@
 # WB Code — Roadmap triển khai
 
-**Nhánh:** `feat/studio-ui-skills`  
+**Nhánh:** `fix/phase0-cli-agents-default-test` (tạo từ `feat/studio-ui-skills` tại `8cdde4a`)  
 **Điểm bắt đầu audit:** `9326efda32945d62b81940f9e03a42c7974e20d8`  
 **Main tại thời điểm audit:** `21e8ed92b7f601f66e80923b2942a0d41507a81a`  
 **Trạng thái tổng:** Phase 0 — đang thực hiện; chưa phase nào được chứng nhận hoàn tất ở nhánh hiện tại.
@@ -36,7 +36,8 @@
 - [~] Có `ChatBackend` object-safe; `LocalModel` là backend production duy nhất; agent loop phụ thuộc trait, fake backend tests đã thêm.
 - [~] Fake backend tests cho 3 role tuần tự, handoff, stream, backend error và callback error đã thêm; full CI pending.
 - [~] Đã thêm opt-in integration test `WB_TEST_MODEL` (và `WB_TEST_CHAT_TEMPLATE` override); chưa chạy vì chưa có model được cung cấp.
-- [ ] Chưa đạt: các workflow mới nhất trước commit docs dừng tại rustfmt; cần một full CI xanh trên head ổn định.
+- [~] CI #51950809595 (head merge #10, 2026-12-26): toàn bộ bước trước workspace tests đều xanh; test duy nhất fail là CLI test truyền `--agents 5` nhưng assertion kỳ vọng `agents: 0`. Đã sửa assertion về 5 và bổ sung test độc lập xác nhận mặc định không có `--agents` vẫn là 0; chờ CI chạy lại trên nhánh sửa lỗi.
+- [ ] Chưa đạt: cần một full CI xanh trên head ổn định; không chạy phase tiếp theo trước khi đạt.
 - [ ] **CHƯA KIỂM CHỨNG** — chưa có GGUF model được cung cấp trong môi trường.
 
 **Ghi chú audit ban đầu**
@@ -45,7 +46,8 @@
 - Audit baseline: diff cũ giới hạn 120 dòng; đã thay bằng unified diff hunk + paging và test cuối file, chờ CI.
 - Audit baseline: auto context từng dùng thẳng `n_ctx_train`; giờ có binary search theo estimate/budget, chưa được benchmark trên model thật.
 - Audit baseline: CI từng có quyền ghi và tự sửa lockfile; workflow hiện read-only, actions SHA pinned; lockfile đã được đồng bộ thủ công.
-- Workflow #51946808408 ở head `7796cbd` dừng tại `cargo fmt --check`; log báo các diff rustfmt, chưa chạy Clippy/test ở head đó. Sau đó đã áp dụng formatting fixes, nhưng chưa có full quality pass trên head mới nhất.
+- Workflow #51946808408 ở head `7796cbd` dừng tại `cargo fmt --check`; log báo các diff rustfmt, chưa chạy Clippy/test ở head đó. Sau đó đã áp dụng formatting fixes.
+- Workflow #51950809595 ở head merge `6be7e97` chạy tới `cargo test --locked --workspace`; 1/13 test CLI fail vì assertion tự mâu thuẫn với argv (`--agents 5` nhưng mong đợi 0). Đây là lỗi test, không phải parser: Clap đã nhận giá trị được truyền; fix chỉ điều chỉnh assertion và thêm test riêng cho default auto-selection.
 - Đã đọc README và ADR 0001–0006. Các crate memory/safety/MCP/browser/eval/TUI còn scaffold; chưa được coi là implement xong.
 - Chat template: không thêm llama dependency; API `ChatTemplates` của llama-cpp-4 0.9.0 được dùng; compile và model interoperability vẫn cần CI/model test.
 

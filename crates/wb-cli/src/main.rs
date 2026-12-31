@@ -1466,7 +1466,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_five_agent_code_workflow_command() {
+    fn parses_explicit_five_agent_code_workflow_command() {
         let cli = Cli::try_parse_from([
             "wb",
             "code",
@@ -1480,6 +1480,28 @@ mod tests {
             "5",
         ])
         .expect("code team command should parse");
+
+        assert!(matches!(
+            cli.command,
+            Commands::Code {
+                agents: 5,
+                agent_max_tokens: 1024,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn defaults_code_workflow_to_automatic_agent_selection() {
+        let cli = Cli::try_parse_from([
+            "wb",
+            "code",
+            "--model",
+            "model.gguf",
+            "--task",
+            "Review this Rust project for correctness and performance.",
+        ])
+        .expect("code workflow should default to automatic role selection");
 
         assert!(matches!(
             cli.command,
