@@ -1379,7 +1379,18 @@ fn sha256_file(path: &Path) -> Result<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    let digest = hasher.finalize();
+    Ok(encode_hex(digest.iter().copied()))
+}
+
+fn encode_hex(bytes: impl IntoIterator<Item = u8>) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(64);
+    for byte in bytes {
+        output.push(char::from(HEX[usize::from(byte >> 4)]));
+        output.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    output
 }
 
 fn duration_ms(duration: std::time::Duration) -> f64 {
@@ -1451,6 +1462,15 @@ fn write_terminal_text(writer: &mut impl Write, value: &str) -> std::io::Result<
 #[cfg(test)]
 mod terminal_tests {
     use super::*;
+
+    #[test]
+    fn sha256_hex_encoder_matches_the_standard_abc_vector() {
+        let digest = Sha256::digest(b"abc");
+        assert_eq!(
+            encode_hex(digest.iter().copied()),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
 
     #[test]
     fn terminal_sanitizer_escapes_ansi_c1_and_bidi_controls() {
