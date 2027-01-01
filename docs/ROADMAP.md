@@ -22,19 +22,19 @@
 ## Phase 0 — Chạy đúng (đang thực hiện)
 
 ### P0 — xác nhận và sửa lỗi blocker
-- [~] UTF-8 streaming: reserve đủ dung lượng cho từng chunk và flush; byte invalid/incomplete thay bằng U+FFFD; regression test đã thêm, chờ full CI.
-- [~] Regression test tiếng Việt + emoji chia qua token, invalid sequence và flush tail đã thêm; chờ CI.
-- [~] Chat template GGUF metadata + `--chat-template FILE`; CLI, agent, edit planner, GUI tách system/user; API áp dụng BOS một lần; chờ compile/CI và model thật.
-- [~] Chat template tokenize user/source span ở chế độ plaintext; test serialization chuỗi special-token đã thêm, chờ integration/CI.
-- [~] Preview thay bằng unified diff hunk và phân trang 60 dòng; q hủy review trước APPLY; regression test thay đổi dòng 150 đã thêm, chờ CI.
-- [~] Sanitizer cho ANSI/C0/C1/bidi trong output model, skill, search và diff; test đã thêm, chờ CI và rà soát thêm các output path.
-- [~] Auto context binary-search context lớn nhất trong training limit vừa budget/RAM sau load; helper có test; cooperative estimate, chưa phải hard limit.
-- [~] CI đã chuyển read-only, bỏ regenerate/commit/push lockfile, pin action SHA; lockfile được đồng bộ thủ công; chờ full quality workflow xanh.
-- [~] Hai Clippy warning ban đầu trong `wb-search` đã sửa; full Clippy ở head mới chưa chạy tới.
+- [x] UTF-8 streaming: reserve đủ dung lượng cho từng chunk và flush; byte invalid/incomplete thay bằng U+FFFD; regression test pass.
+- [x] Regression test tiếng Việt + emoji chia qua token, invalid sequence và flush tail đã pass.
+- [x] Chat template GGUF metadata + `--chat-template FILE`; CLI, agent, edit planner, GUI tách system/user; API áp dụng BOS một lần; compile/CI pass. Interoperability với GGUF thật vẫn **CHƯA KIỂM CHỨNG**.
+- [x] Chat template tokenize user/source span ở chế độ plaintext; regression test special-token pass.
+- [x] Preview unified diff hunk/phân trang 60 dòng; q hủy review trước APPLY; regression test thay đổi dòng 150 pass.
+- [x] Sanitizer cho ANSI/C0/C1/bidi trong output model, skill, search và diff; các regression tests pass.
+- [x] Auto context binary-search context lớn nhất trong training limit vừa budget/RAM sau load; helper tests pass. Memory protection vẫn là cooperative estimate, không phải hard limit.
+- [x] CI read-only, action pin theo commit SHA và lockfile đã commit; toàn bộ quality gate xanh trên workflow #53136411011.
+- [x] Hai Clippy warning ban đầu trong `wb-search` đã sửa; full workspace Clippy pass tại workflow #53136411011.
 
 ### P0 — kiểm chứng kiến trúc inference
 - [~] Có `ChatBackend` object-safe; `LocalModel` là backend production duy nhất; agent loop phụ thuộc trait, fake backend tests đã thêm.
-- [~] Fake backend tests cho 3 role tuần tự, handoff, stream, backend error và callback error đã thêm; full CI pending.
+- [x] Fake backend tests cho 3 role tuần tự, handoff, stream, backend error và callback error đã pass trong workspace tests của workflow #53136411011.
 - [~] Đã thêm opt-in integration test `WB_TEST_MODEL` (và `WB_TEST_CHAT_TEMPLATE` override); **CHƯA KIỂM CHỨNG** — CI không nhận model và test harness bỏ qua khi biến môi trường không được đặt.
 - [~] CI #51950809595 (head merge #10, 2026-12-26): toàn bộ bước trước workspace tests đều xanh; test duy nhất fail là CLI test truyền `--agents 5` nhưng assertion kỳ vọng `agents: 0`. Đã sửa assertion về 5 và bổ sung test độc lập xác nhận mặc định không có `--agents` vẫn là 0; chờ CI chạy lại trên nhánh sửa lỗi.
 - [x] Full GitHub Actions workflow #53136411011 trên head `999e973` đã pass: single-model, lockfile, fmt, Clippy, desktop check, JS/JSON, workspace tests, CLI smoke và cargo audit.
