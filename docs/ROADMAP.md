@@ -48,7 +48,7 @@
 - Audit baseline: CI từng có quyền ghi và tự sửa lockfile; workflow hiện read-only, actions SHA pinned; lockfile đã được đồng bộ thủ công.
 - Workflow #51946808408 ở head `7796cbd` dừng tại `cargo fmt --check`; log báo các diff rustfmt, chưa chạy Clippy/test ở head đó. Sau đó đã áp dụng formatting fixes.
 - Workflow #51950809595 ở head merge `6be7e97` chạy tới `cargo test --locked --workspace`; 1/13 test CLI fail vì assertion tự mâu thuẫn với argv (`--agents 5` nhưng mong đợi 0). Đây là lỗi test, không phải parser: Clap đã nhận giá trị được truyền; fix điều chỉnh assertion và thêm test riêng cho default auto-selection.
-- CI #352 tại head `8da0fa1`: format, Clippy và desktop checks xanh; toàn bộ 14 test CLI đã xanh sau fix trên. Workspace tests tiếp tục và lộ một test UTF-8 sai giả định: `encoding_rs::Decoder` hoạt động incremental và được phép buffer byte cuối chunk khi `last=false`. Sửa regression test để malformed byte độc lập được kết thúc bằng `last=true`; giữ nguyên kiểm tra flush cho incomplete sequence.
+- CI #352 tại head `8da0fa1`: format, Clippy và desktop checks xanh; toàn bộ 14 test CLI đã xanh sau fix trên. Workspace tests tiếp tục và lộ một test UTF-8 sai giả định: `encoding_rs::Decoder` hoạt động incremental và được phép buffer byte cuối chunk khi `last=false`. Sửa regression test để chứng minh malformed byte cuối chunk được buffer ở `last=false` và thay bằng U+FFFD ở lần flush `last=true`; kiểm tra incomplete sequence cũng được flush tương tự.
 - Đã đọc README và ADR 0001–0006. Các crate memory/safety/MCP/browser/eval/TUI còn scaffold; chưa được coi là implement xong.
 - Chat template: không thêm llama dependency; API `ChatTemplates` của llama-cpp-4 0.9.0 được dùng; compile và model interoperability vẫn cần CI/model test.
 
