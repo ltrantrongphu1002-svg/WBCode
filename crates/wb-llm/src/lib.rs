@@ -645,7 +645,11 @@ fn decode_utf8_chunk(
 
 fn tokens_per_second(tokens: usize, elapsed: Duration) -> f64 {
     let seconds = elapsed.as_secs_f64();
-    if seconds > 0.0 { tokens as f64 / seconds } else { 0.0 }
+    if seconds > 0.0 {
+        tokens as f64 / seconds
+    } else {
+        0.0
+    }
 }
 
 fn bytes_to_gib(bytes: u64) -> f64 {
