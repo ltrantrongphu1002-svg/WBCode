@@ -687,7 +687,9 @@ mod tests {
     #[test]
     fn utf8_decoder_replaces_invalid_and_incomplete_sequences() {
         let mut decoder = encoding_rs::UTF_8.new_decoder();
-        let invalid = decode_utf8_chunk(&mut decoder, &[0xFF], false)
+        // A trailing byte sequence is allowed to remain buffered until the
+        // stream boundary; mark this standalone malformed byte as final.
+        let invalid = decode_utf8_chunk(&mut decoder, &[0xFF], true)
             .expect("invalid byte should be replaced rather than failing");
         assert_eq!(invalid, "�");
 

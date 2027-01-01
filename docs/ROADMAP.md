@@ -37,7 +37,7 @@
 - [~] Fake backend tests cho 3 role tuần tự, handoff, stream, backend error và callback error đã thêm; full CI pending.
 - [~] Đã thêm opt-in integration test `WB_TEST_MODEL` (và `WB_TEST_CHAT_TEMPLATE` override); chưa chạy vì chưa có model được cung cấp.
 - [~] CI #51950809595 (head merge #10, 2026-12-26): toàn bộ bước trước workspace tests đều xanh; test duy nhất fail là CLI test truyền `--agents 5` nhưng assertion kỳ vọng `agents: 0`. Đã sửa assertion về 5 và bổ sung test độc lập xác nhận mặc định không có `--agents` vẫn là 0; chờ CI chạy lại trên nhánh sửa lỗi.
-- [ ] Chưa đạt: cần một full CI xanh trên head ổn định; không chạy phase tiếp theo trước khi đạt.
+- [ ] Chưa đạt: CI #352 phát hiện test UTF-8 chưa tính đến hành vi decoder incremental (byte malformed ở cuối chunk không-final có thể được giữ lại cho chunk/flush kế tiếp). Đã chỉnh test standalone malformed byte thành chunk cuối (`last = true`), đồng thời giữ test incomplete-tail flush; chờ CI đầy đủ.
 - [ ] **CHƯA KIỂM CHỨNG** — chưa có GGUF model được cung cấp trong môi trường.
 
 **Ghi chú audit ban đầu**
@@ -47,7 +47,8 @@
 - Audit baseline: auto context từng dùng thẳng `n_ctx_train`; giờ có binary search theo estimate/budget, chưa được benchmark trên model thật.
 - Audit baseline: CI từng có quyền ghi và tự sửa lockfile; workflow hiện read-only, actions SHA pinned; lockfile đã được đồng bộ thủ công.
 - Workflow #51946808408 ở head `7796cbd` dừng tại `cargo fmt --check`; log báo các diff rustfmt, chưa chạy Clippy/test ở head đó. Sau đó đã áp dụng formatting fixes.
-- Workflow #51950809595 ở head merge `6be7e97` chạy tới `cargo test --locked --workspace`; 1/13 test CLI fail vì assertion tự mâu thuẫn với argv (`--agents 5` nhưng mong đợi 0). Đây là lỗi test, không phải parser: Clap đã nhận giá trị được truyền; fix chỉ điều chỉnh assertion và thêm test riêng cho default auto-selection.
+- Workflow #51950809595 ở head merge `6be7e97` chạy tới `cargo test --locked --workspace`; 1/13 test CLI fail vì assertion tự mâu thuẫn với argv (`--agents 5` nhưng mong đợi 0). Đây là lỗi test, không phải parser: Clap đã nhận giá trị được truyền; fix điều chỉnh assertion và thêm test riêng cho default auto-selection.
+- CI #352 tại head `8da0fa1`: format, Clippy và desktop checks xanh; toàn bộ 14 test CLI đã xanh sau fix trên. Workspace tests tiếp tục và lộ một test UTF-8 sai giả định: `encoding_rs::Decoder` hoạt động incremental và được phép buffer byte cuối chunk khi `last=false`. Sửa regression test để malformed byte độc lập được kết thúc bằng `last=true`; giữ nguyên kiểm tra flush cho incomplete sequence.
 - Đã đọc README và ADR 0001–0006. Các crate memory/safety/MCP/browser/eval/TUI còn scaffold; chưa được coi là implement xong.
 - Chat template: không thêm llama dependency; API `ChatTemplates` của llama-cpp-4 0.9.0 được dùng; compile và model interoperability vẫn cần CI/model test.
 
