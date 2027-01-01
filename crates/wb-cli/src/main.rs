@@ -2,12 +2,11 @@
 
 #![forbid(unsafe_code)]
 
-use std::fs;
-use std::io::{self, IsTerminal, Write};
-use std::io::Read;
-use std::time::Instant;
 use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::{ArgAction, Parser, Subcommand};
@@ -65,7 +64,10 @@ enum Commands {
         model: PathBuf,
 
         /// Stable coding prompt used for repeatable measurements.
-        #[arg(long, default_value = "Write a Rust function that validates a file path safely. Include two focused unit tests and explain edge cases.")]
+        #[arg(
+            long,
+            default_value = "Write a Rust function that validates a file path safely. Include two focused unit tests and explain edge cases."
+        )]
         prompt: String,
 
         /// Optional Jinja chat-template override.
@@ -1214,20 +1216,38 @@ fn run_benchmark(
     seed: u32,
     json: bool,
 ) -> Result<()> {
-    anyhow::ensure!((0..=5).contains(&warmup_runs), "warmup must be between 0 and 5");
-    anyhow::ensure!((1..=20).contains(&measured_runs), "runs must be between 1 and 20");
-    anyhow::ensure!((1..=4_096).contains(&max_tokens), "max-tokens must be between 1 and 4096");
-    anyhow::ensure!(!prompt.trim().is_empty(), "benchmark prompt must not be empty");
+    anyhow::ensure!(
+        (0..=5).contains(&warmup_runs),
+        "warmup must be between 0 and 5"
+    );
+    anyhow::ensure!(
+        (1..=20).contains(&measured_runs),
+        "runs must be between 1 and 20"
+    );
+    anyhow::ensure!(
+        (1..=4_096).contains(&max_tokens),
+        "max-tokens must be between 1 and 4096"
+    );
+    anyhow::ensure!(
+        !prompt.trim().is_empty(),
+        "benchmark prompt must not be empty"
+    );
 
     let initial_memory = collect_memory_snapshot();
     let operating_system = System::name().unwrap_or_else(|_| std::env::consts::OS.to_owned());
     let logical_cpu_count = std::thread::available_parallelism().ok().map(usize::from);
     let model_metadata = fs::metadata(&model_path)
         .with_context(|| format!("cannot inspect model file {}", model_path.display()))?;
-    anyhow::ensure!(model_metadata.is_file(), "model path must be a regular file");
+    anyhow::ensure!(
+        model_metadata.is_file(),
+        "model path must be a regular file"
+    );
 
     eprintln!("WB Code — single-model GGUF benchmark");
-    eprintln!("Loading one model: {}", sanitize_terminal_field(&model_path.display().to_string()));
+    eprintln!(
+        "Loading one model: {}",
+        sanitize_terminal_field(&model_path.display().to_string())
+    );
     let load_started = Instant::now();
     let mut model = LocalModel::load(&model_path, runtime_options)?;
     let load_elapsed = load_started.elapsed();
@@ -1242,13 +1262,15 @@ fn run_benchmark(
     };
 
     for _ in 0..warmup_runs {
-        model.generate(&prompt, generation.clone(), |_| Ok(()))
+        model
+            .generate(&prompt, generation.clone(), |_| Ok(()))
             .context("benchmark warmup completion failed")?;
     }
 
     let mut samples = Vec::with_capacity(measured_runs as usize);
     for run in 1..=measured_runs {
-        let stats = model.generate(&prompt, generation.clone(), |_| Ok(()))
+        let stats = model
+            .generate(&prompt, generation.clone(), |_| Ok(()))
             .with_context(|| format!("benchmark measured run {run} failed"))?;
         samples.push(BenchmarkSample {
             run,
@@ -1304,26 +1326,40 @@ fn run_benchmark(
         println!("WB Code — GGUF benchmark");
         println!("Model: {}", sanitize_terminal_field(&report.model_path));
         println!("SHA-256: {}", report.model_sha256);
-        println!("Size: {:.2} GiB | Parameters: {} | Layers: {}",
-            report.model_bytes as f64 / GIB as f64, report.model_parameters, report.model_layers);
-        println!("Context: {} / {} training tokens | CPU threads: {}",
-            report.context_tokens, report.trained_context_tokens, report.cpu_threads);
-        println!("Load: {:.2} ms | Estimated KV cache: {:.2} GiB",
-            report.load_ms, report.kv_cache_estimate_bytes as f64 / GIB as f64);
+        println!(
+            "Size: {:.2} GiB | Parameters: {} | Layers: {}",
+            report.model_bytes as f64 / GIB as f64,
+            report.model_parameters,
+            report.model_layers
+        );
+        println!(
+            "Context: {} / {} training tokens | CPU threads: {}",
+            report.context_tokens, report.trained_context_tokens, report.cpu_threads
+        );
+        println!(
+            "Load: {:.2} ms | Estimated KV cache: {:.2} GiB",
+            report.load_ms,
+            report.kv_cache_estimate_bytes as f64 / GIB as f64
+        );
         println!("GPU/VRAM: not measured (this build is CPU-only)");
         for sample in &report.samples {
             println!(
                 "Run {}: prompt {} tokens | TTFT {} | prefill {:.2} tok/s | decode {:.2} tok/s | peak RSS {:.2} GiB",
                 sample.run,
                 sample.prompt_tokens,
-                sample.ttft_ms.map(|value| format!("{value:.2} ms")).unwrap_or_else(|| "n/a".to_owned()),
+                sample
+                    .ttft_ms
+                    .map(|value| format!("{value:.2} ms"))
+                    .unwrap_or_else(|| "n/a".to_owned()),
                 sample.prefill_tokens_per_second,
                 sample.decode_tokens_per_second,
                 sample.peak_rss_bytes as f64 / GIB as f64
             );
         }
-        println!("Seed: {} | Temperature: {} | Warmups: {} | Runs: {}",
-            report.seed, report.temperature, report.warmup_runs, report.measured_runs);
+        println!(
+            "Seed: {} | Temperature: {} | Warmups: {} | Runs: {}",
+            report.seed, report.temperature, report.warmup_runs, report.measured_runs
+        );
         println!("No model weights were changed.");
     }
     Ok(())
@@ -1335,7 +1371,8 @@ fn sha256_file(path: &Path) -> Result<String> {
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 1024 * 1024];
     loop {
-        let read = file.read(&mut buffer)
+        let read = file
+            .read(&mut buffer)
             .with_context(|| format!("failed while hashing model file {}", path.display()))?;
         if read == 0 {
             break;
