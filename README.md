@@ -57,12 +57,27 @@ cargo run -p wb-cli -- config init
 cargo run -p wb-cli -- config show
 cargo run -p wb-cli -- run --help
 cargo run -p wb-cli -- code --help
+cargo run -p wb-cli -- bench --help
 cargo run -p wb-cli -- skills --help
 cargo run -p wb-cli -- search --help
 cargo run -p wb-cli -- index --help
 ```
 
 Run the one local GGUF model on CPU (obtain model weights separately and review their license):
+Run a repeatable local benchmark before tuning runtime options:
+
+```sh
+cargo run --release --locked -p wb-cli -- bench \
+  --model ./models/your-one-model.gguf \
+  --context-tokens 0 \
+  --warmup 1 \
+  --runs 3 \
+  --max-tokens 128 \
+  --json
+```
+
+The report records the model SHA-256, model-load time, TTFT, prompt prefill throughput, decode throughput, peak process RSS, and selected context. This build is CPU-only, so GPU/VRAM fields are explicitly unavailable. The benchmark does not modify or quantize model weights. See [docs/benchmarks.md](docs/benchmarks.md) before comparing results.
+
 
 ```sh
 cargo run --release -p wb-cli -- run \

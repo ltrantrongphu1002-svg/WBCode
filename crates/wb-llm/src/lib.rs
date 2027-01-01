@@ -140,6 +140,8 @@ pub struct LocalModel {
 pub struct ModelInfo {
     /// Path from which the GGUF was loaded.
     pub path: PathBuf,
+    /// Effective CPU inference threads.
+    pub cpu_threads: u32,
     /// Model parameter count.
     pub parameters: u64,
     /// Embedding dimensions.
@@ -171,10 +173,22 @@ pub struct GenerationStats {
     pub prompt_tokens: usize,
     /// Number of generated tokens.
     pub generated_tokens: u32,
-    /// Wall-clock time spent in prefill and generation.
+    /// Wall-clock time spent in prefill and generation (excludes prompt rendering and context allocation).
     pub elapsed: Duration,
-    /// Generated tokens per second, excluding prompt tokens.
+    /// Generated tokens per second across prefill and decode.
     pub tokens_per_second: f64,
+    /// Time needed to create the inference context for this request.
+    pub context_creation_elapsed: Duration,
+    /// Time spent evaluating prompt tokens.
+    pub prefill_elapsed: Duration,
+    /// Time from request entry to the first sampled output token.
+    pub time_to_first_token: Option<Duration>,
+    /// Time spent in the decode loop after prompt evaluation.
+    pub decode_elapsed: Duration,
+    /// Prompt tokens evaluated per second during prefill.
+    pub prefill_tokens_per_second: f64,
+    /// Generated tokens per second during decode.
+    pub decode_tokens_per_second: f64,
     /// Highest RSS sample observed during completion.
     pub peak_process_rss_bytes: u64,
 }
@@ -356,6 +370,7 @@ impl LocalModel {
     pub fn info(&self) -> ModelInfo {
         ModelInfo {
             path: self.model_path.clone(),
+            cpu_threads: self.threads,
             parameters: self.model.n_params(),
             embedding_dimensions: self.model.n_embd(),
             layers: self.model.n_layer(),
@@ -406,6 +421,7 @@ impl LocalModel {
         F: FnMut(&str) -> Result<()>,
     {
         generation.validate()?;
+        let request_started = Instant::now();
         ensure!(
             !system_prompt.trim().is_empty(),
             "system prompt must not be empty"
@@ -453,10 +469,12 @@ impl LocalModel {
             .with_n_ctx(NonZeroU32::new(self.options.context_tokens))
             .with_n_batch(self.options.context_tokens.min(512))
             .with_n_threads(self.threads as i32);
+        let context_started = Instant::now();
         let mut context = self
             .model
             .new_context(&self._backend, context_params)
             .context("failed to allocate llama.cpp inference context")?;
+        let context_creation_elapsed = context_started.elapsed();
         let mut peak_rss = current_process_rss_bytes()?;
         ensure!(
             peak_rss <= self.options.memory_budget_bytes,
@@ -464,6 +482,7 @@ impl LocalModel {
         );
 
         let started = Instant::now();
+        let prefill_started = Instant::now();
         let batch_capacity = self.options.context_tokens.min(512) as usize;
         let mut batch = LlamaBatch::new(batch_capacity, 1);
         for (chunk_index, token_chunk) in tokens.chunks(batch_capacity).enumerate() {
@@ -486,6 +505,7 @@ impl LocalModel {
             "process RSS exceeded the configured cooperative memory budget during prompt prefill"
         );
         peak_rss = peak_rss.max(prefill_rss);
+        let prefill_elapsed = prefill_started.elapsed();
 
         let sampler = if generation.temperature == 0.0 {
             LlamaSampler::greedy()
@@ -500,12 +520,17 @@ impl LocalModel {
 
         let first_generation_position =
             i32::try_from(tokens.len()).context("prompt is too long")?;
+        let decode_started = Instant::now();
+        let mut time_to_first_token = None;
         let mut decoder = encoding_rs::UTF_8.new_decoder();
         let mut generated_tokens = 0_u32;
         for (step, position) in (0..effective_max_tokens).zip(first_generation_position..) {
             let token = sampler.sample(&context, 0);
             if self.model.is_eog_token(token) {
                 break;
+            }
+            if time_to_first_token.is_none() {
+                time_to_first_token = Some(request_started.elapsed());
             }
 
             let bytes = self
@@ -551,18 +576,20 @@ impl LocalModel {
             on_chunk(&tail)?;
         }
 
+        let decode_elapsed = decode_started.elapsed();
         let elapsed = started.elapsed();
-        let tokens_per_second = if elapsed.as_secs_f64() > 0.0 {
-            generated_tokens as f64 / elapsed.as_secs_f64()
-        } else {
-            0.0
-        };
 
         Ok(GenerationStats {
             prompt_tokens: tokens.len(),
             generated_tokens,
             elapsed,
-            tokens_per_second,
+            tokens_per_second: tokens_per_second(generated_tokens as usize, elapsed),
+            context_creation_elapsed,
+            prefill_elapsed,
+            time_to_first_token,
+            decode_elapsed,
+            prefill_tokens_per_second: tokens_per_second(tokens.len(), prefill_elapsed),
+            decode_tokens_per_second: tokens_per_second(generated_tokens as usize, decode_elapsed),
             peak_process_rss_bytes: peak_rss,
         })
     }
@@ -614,6 +641,11 @@ fn decode_utf8_chunk(
         warn!("model emitted invalid UTF-8; replaced malformed bytes with U+FFFD");
     }
     Ok(output)
+}
+
+fn tokens_per_second(tokens: usize, elapsed: Duration) -> f64 {
+    let seconds = elapsed.as_secs_f64();
+    if seconds > 0.0 { tokens as f64 / seconds } else { 0.0 }
 }
 
 fn bytes_to_gib(bytes: u64) -> f64 {
@@ -722,6 +754,12 @@ mod tests {
                 .as_str()
                 .is_some_and(|text| text.contains("<|im_start|>"))
         );
+    }
+
+    #[test]
+    fn token_rate_is_zero_for_zero_duration() {
+        assert_eq!(tokens_per_second(10, Duration::ZERO), 0.0);
+        assert!(tokens_per_second(10, Duration::from_secs(2)) > 0.0);
     }
 
     #[test]

@@ -64,6 +64,7 @@ jobs:
           cargo run --locked -p wb-cli -- --help
           cargo run --locked -p wb-cli -- run --help
           cargo run --locked -p wb-cli -- code --help
+          cargo run --locked -p wb-cli -- bench --help
           cargo run --locked -p wb-cli -- skills --help
           cargo run --locked -p wb-cli -- search --help
           cargo run --locked -p wb-cli -- index --help

@@ -1,9 +1,9 @@
 # WB Code — Roadmap triển khai
 
-**Nhánh:** `fix/phase0-cli-agents-default-test` (tạo từ `feat/studio-ui-skills` tại `8cdde4a`)  
+**Nhánh:** `feat/phase1-bench-runtime-tuning` (tạo từ Phase 0 CI-green head `999e973`)  
 **Điểm bắt đầu audit:** `9326efda32945d62b81940f9e03a42c7974e20d8`  
 **Main tại thời điểm audit:** `21e8ed92b7f601f66e80923b2942a0d41507a81a`  
-**Trạng thái tổng:** Phase 0 — đang thực hiện; chưa phase nào được chứng nhận hoàn tất ở nhánh hiện tại.
+**Trạng thái tổng:** Phase 1 — benchmark tooling đang được triển khai. Phase 0 CI quality gate đã xanh trên `999e973`; inference với GGUF thật vẫn **CHƯA KIỂM CHỨNG** do chưa có model file.
 
 > Ký hiệu: `[ ]` chưa làm; `[~]` đã có thay đổi trong branch nhưng chưa được xác nhận bởi full quality gate; `[x]` đã có bằng chứng kiểm thử phù hợp. Test unit không nạp GGUF không chứng minh inference thật hoạt động. Nếu thiếu model hoặc nền tảng kiểm thử, ghi **CHƯA KIỂM CHỨNG**.
 
@@ -35,9 +35,9 @@
 ### P0 — kiểm chứng kiến trúc inference
 - [~] Có `ChatBackend` object-safe; `LocalModel` là backend production duy nhất; agent loop phụ thuộc trait, fake backend tests đã thêm.
 - [~] Fake backend tests cho 3 role tuần tự, handoff, stream, backend error và callback error đã thêm; full CI pending.
-- [~] Đã thêm opt-in integration test `WB_TEST_MODEL` (và `WB_TEST_CHAT_TEMPLATE` override); chưa chạy vì chưa có model được cung cấp.
+- [~] Đã thêm opt-in integration test `WB_TEST_MODEL` (và `WB_TEST_CHAT_TEMPLATE` override); **CHƯA KIỂM CHỨNG** — CI không nhận model và test harness bỏ qua khi biến môi trường không được đặt.
 - [~] CI #51950809595 (head merge #10, 2026-12-26): toàn bộ bước trước workspace tests đều xanh; test duy nhất fail là CLI test truyền `--agents 5` nhưng assertion kỳ vọng `agents: 0`. Đã sửa assertion về 5 và bổ sung test độc lập xác nhận mặc định không có `--agents` vẫn là 0; chờ CI chạy lại trên nhánh sửa lỗi.
-- [ ] Chưa đạt: CI #352 phát hiện test UTF-8 chưa tính đến hành vi decoder incremental (byte malformed ở cuối chunk không-final có thể được giữ lại cho chunk/flush kế tiếp). Đã chỉnh test standalone malformed byte thành chunk cuối (`last = true`), đồng thời giữ test incomplete-tail flush; chờ CI đầy đủ.
+- [x] Full GitHub Actions workflow #53136411011 trên head `999e973` đã pass: single-model, lockfile, fmt, Clippy, desktop check, JS/JSON, workspace tests, CLI smoke và cargo audit.
 - [ ] **CHƯA KIỂM CHỨNG** — chưa có GGUF model được cung cấp trong môi trường.
 
 **Ghi chú audit ban đầu**
@@ -54,8 +54,8 @@
 
 ## Phase 1 — Hiệu năng có số đo (chỉ bắt đầu khi Phase 0 xanh)
 
-- [ ] Viết benchmark tái lập trước tối ưu: model load, TTFT, prefill tok/s, decode tok/s, peak RSS.
-- [ ] Ghi baseline trong `docs/benchmarks.md` (model SHA, quantization, context, seed, CPU/GPU, OS, Rust version).
+- [~] Thêm `wb bench` với model SHA-256, load time, TTFT, prefill/decode tok/s, peak RSS, context, CPU/RAM metadata và JSON output; CI chỉ xác nhận compile/test/CLI, chưa chạy trên GGUF thật.
+- [ ] Ghi baseline thật trong `docs/benchmarks.md` trên máy đích với đúng model GGUF; hiện **CHƯA KIỂM CHỨNG** vì chưa có model/GPU local.
 - [ ] Một inference thread sở hữu model và context lâu dài, request qua channel; không self-referential struct.
 - [ ] KV/prefix reuse; đưa static system policy và source prefix lên trước, role-specific/user suffix sau.
 - [ ] Tách threads và threads_batch; đo n_batch/n_ubatch, mmap, flash attention, KV types khi API hỗ trợ.
@@ -119,6 +119,6 @@
 - [ ] `wb doctor` gợi ý context/profile theo benchmark thật, không heuristic không đo.
 
 ## Lịch sử thay đổi
-- [~] Phase 0 commits: `c153083` (UTF-8/auto context), `9a186cc` (CI lockfile/permissions), `6f85a67`–`b1ad557` (chat template and CLI override), `d762c5d`/`01cea89`/`8401fcc` (prompt separation), `7796cbd` (diff/sanitizer), `d15ccba`/`e3be688`/`437d3c4` (inference trait/fake backend). All still require full CI validation.
+- [x] Phase 0 CI validation: workflow #53136411011 on `999e973` passed all configured steps; real GGUF test remains unverified.
 - [x] Audit bắt đầu trên PR #10 tại head `9326efd`; đọc README và ADR 0001–0006, xem xét các luồng inference, agent, project snapshot, CLI edit preview, workspace tools, search/skills và GUI worker.
 - [x] Commit mở đầu: `32269b6` thêm `AGENTS.md` và roadmap.

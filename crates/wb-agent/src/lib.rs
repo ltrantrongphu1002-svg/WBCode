@@ -317,6 +317,12 @@ mod tests {
                 generated_tokens: 2,
                 elapsed: std::time::Duration::from_millis(10),
                 tokens_per_second: 200.0,
+                context_creation_elapsed: std::time::Duration::ZERO,
+                prefill_elapsed: std::time::Duration::ZERO,
+                time_to_first_token: None,
+                decode_elapsed: std::time::Duration::from_millis(10),
+                prefill_tokens_per_second: 0.0,
+                decode_tokens_per_second: 200.0,
                 peak_process_rss_bytes: 0,
             })
         }
@@ -423,6 +429,12 @@ mod tests {
             generated_tokens: 0,
             elapsed: std::time::Duration::ZERO,
             tokens_per_second: 0.0,
+            context_creation_elapsed: std::time::Duration::ZERO,
+            prefill_elapsed: std::time::Duration::ZERO,
+            time_to_first_token: None,
+            decode_elapsed: std::time::Duration::ZERO,
+            prefill_tokens_per_second: 0.0,
+            decode_tokens_per_second: 0.0,
             peak_process_rss_bytes: 0,
         };
         let results = vec![
