@@ -57,7 +57,7 @@ function createHarness(invoke = null) {
 test('welcome Open project button opens the folder dialog when no project is active', () => {
   const { context, elements } = createHarness();
   runInNewContext(
-    `${studioSource}\\nwelcome('Start with a project');\\n$('welcomeOpen').onclick();`,
+    `${studioSource}\nwelcome('Start with a project');\n$('welcomeOpen').onclick();`,
     context,
     { timeout: 1_000 },
   );
@@ -66,7 +66,7 @@ test('welcome Open project button opens the folder dialog when no project is act
 
 test('WB Studio forwards the selected GGUF path to the single-model loader', async () => {
   const calls = [];
-  const modelPath = 'C:\\\\Models\\\\coder.gguf';
+  const modelPath = 'C:\\Models\\coder.gguf';
   const modelInfo = {
     path: modelPath,
     parameters: 3_000_000_000,
@@ -83,7 +83,7 @@ test('WB Studio forwards the selected GGUF path to the single-model loader', asy
   elements.set('modelPath', makeElement());
   elements.get('modelPath').value = modelPath;
   runInNewContext(
-    `${studioSource}\\nglobalThis.__loadPromise = loadLocalModel();`,
+    `${studioSource}\nglobalThis.__loadPromise = loadLocalModel();`,
     context,
     { timeout: 1_000 },
   );
