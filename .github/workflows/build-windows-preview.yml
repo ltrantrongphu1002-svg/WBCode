@@ -1,0 +1,94 @@
+name: Windows preview build
+
+on:
+  push:
+    branches:
+      - feat/phase1-bench-runtime-tuning
+    paths:
+      - ".github/workflows/build-windows-preview.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "docs/BUILD-WINDOWS.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Build Windows CLI and WB Studio
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install LLVM for bindgen
+        shell: pwsh
+        run: |
+          $llvmBin = Join-Path $env:ProgramFiles "LLVM\bin"
+          if (-not (Test-Path (Join-Path $llvmBin "libclang.dll"))) {
+            choco install llvm --yes --no-progress
+          }
+          if (-not (Test-Path (Join-Path $llvmBin "libclang.dll"))) {
+            throw "LLVM libclang.dll was not found after installation."
+          }
+          "LIBCLANG_PATH=$llvmBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          cmake --version
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
+
+      - name: Verify the committed lockfile
+        run: cargo metadata --locked --format-version 1 | Out-Null
+        shell: pwsh
+
+      - name: Build CLI executable
+        run: cargo build --locked --release -p wb-cli
+        shell: pwsh
+
+      - name: Build WB Studio desktop executable
+        run: cargo build --locked --release -p wb-gui --features desktop --bin wb-studio
+        shell: pwsh
+
+      - name: Smoke-test CLI executable
+        run: .\target\release\wb.exe --help
+        shell: pwsh
+
+      - name: Package executables and checksums
+        shell: pwsh
+        run: |
+          $packageRoot = Join-Path $env:RUNNER_TEMP "WBCode-Windows-x64"
+          New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
+          $cli = Join-Path $env:GITHUB_WORKSPACE "target\release\wb.exe"
+          $studio = Join-Path $env:GITHUB_WORKSPACE "target\release\wb-studio.exe"
+          if (-not (Test-Path $cli)) { throw "wb.exe was not produced." }
+          if (-not (Test-Path $studio)) { throw "wb-studio.exe was not produced." }
+          Copy-Item $cli (Join-Path $packageRoot "wb.exe")
+          Copy-Item $studio (Join-Path $packageRoot "wb-studio.exe")
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE "docs\BUILD-WINDOWS.md") (Join-Path $packageRoot "README-FIRST.txt")
+          $lines = Get-ChildItem -Path $packageRoot -File | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          $lines | Set-Content -Path (Join-Path $packageRoot "SHA256SUMS.txt") -Encoding utf8
+          $archive = Join-Path $env:GITHUB_WORKSPACE "WBCode-Windows-x64.zip"
+          Compress-Archive -Path $packageRoot -DestinationPath $archive -CompressionLevel Optimal -Force
+          Get-FileHash -Algorithm SHA256 $archive | Format-List
+
+      - name: Upload Windows preview package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: WBCode-Windows-x64
+          path: WBCode-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
