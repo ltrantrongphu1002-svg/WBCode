@@ -1377,7 +1377,10 @@ fn run_benchmark(options: BenchmarkOptions) -> Result<()> {
         );
         println!(
             "Context: {} / {} training tokens | CPU threads: {} generation / {} prompt batch",
-            report.context_tokens, report.trained_context_tokens, report.cpu_threads, report.cpu_threads_batch
+            report.context_tokens,
+            report.trained_context_tokens,
+            report.cpu_threads,
+            report.cpu_threads_batch
         );
         println!(
             "Load: {:.2} ms | Estimated KV cache: {:.2} GiB",
@@ -1863,10 +1866,26 @@ mod tests {
     #[test]
     fn parses_distinct_prompt_batch_threads() {
         let cli = Cli::try_parse_from([
-            "wb", "run", "--model", "model.gguf", "--prompt", "hello",
-            "--threads", "8", "--threads-batch", "3",
-        ]).expect("run command should accept separate prompt batch threads");
-        assert!(matches!(cli.command, Commands::Run { threads: 8, threads_batch: 3, .. }));
+            "wb",
+            "run",
+            "--model",
+            "model.gguf",
+            "--prompt",
+            "hello",
+            "--threads",
+            "8",
+            "--threads-batch",
+            "3",
+        ])
+        .expect("run command should accept separate prompt batch threads");
+        assert!(matches!(
+            cli.command,
+            Commands::Run {
+                threads: 8,
+                threads_batch: 3,
+                ..
+            }
+        ));
     }
 
     #[test]

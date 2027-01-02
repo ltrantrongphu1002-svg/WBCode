@@ -61,7 +61,10 @@ impl RuntimeOptions {
         } else {
             self.threads_batch.min(i32::MAX as u32)
         };
-        ensure!(threads_batch > 0, "at least one batch-evaluation CPU thread is required");
+        ensure!(
+            threads_batch > 0,
+            "at least one batch-evaluation CPU thread is required"
+        );
         Ok((threads, threads_batch))
     }
 }
@@ -694,7 +697,10 @@ mod tests {
             threads_batch: 3,
             ..RuntimeOptions::default()
         };
-        assert_eq!(options.validate().expect("thread settings should validate"), (8, 3));
+        assert_eq!(
+            options.validate().expect("thread settings should validate"),
+            (8, 3)
+        );
     }
 
     #[test]
