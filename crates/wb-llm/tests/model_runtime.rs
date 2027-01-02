@@ -29,6 +29,7 @@ fn real_model_load_and_chat_are_available_when_configured() {
         RuntimeOptions {
             context_tokens: 512,
             threads: 0,
+            threads_batch: 0,
             memory_budget_bytes: 0,
             chat_template,
         },
