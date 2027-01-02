@@ -34,6 +34,7 @@ enum ModelCommand {
         path: PathBuf,
         context_tokens: u32,
         threads: u32,
+        threads_batch: u32,
         memory_budget_bytes: u64,
         reply: Sender<Result<ModelInfoView, String>>,
     },
@@ -97,6 +98,8 @@ struct ModelInfoView {
     layers: i32,
     context_tokens: u32,
     trained_context_tokens: u32,
+    cpu_threads: u32,
+    cpu_threads_batch: u32,
     weight_bytes: u64,
     kv_cache_bytes: u64,
     memory_budget_bytes: u64,
@@ -172,6 +175,7 @@ fn model_worker(receiver: Receiver<ModelCommand>) {
                 path,
                 context_tokens,
                 threads,
+                threads_batch,
                 memory_budget_bytes,
                 reply,
             } => {
@@ -182,6 +186,7 @@ fn model_worker(receiver: Receiver<ModelCommand>) {
                     RuntimeOptions {
                         context_tokens,
                         threads,
+                        threads_batch,
                         memory_budget_bytes,
                         chat_template: None,
                     },
@@ -195,6 +200,8 @@ fn model_worker(receiver: Receiver<ModelCommand>) {
                             layers: info.layers,
                             context_tokens: info.context_tokens,
                             trained_context_tokens: info.trained_context_tokens,
+                            cpu_threads: info.cpu_threads,
+                            cpu_threads_batch: info.cpu_threads_batch,
                             weight_bytes: info.weight_bytes,
                             kv_cache_bytes: info.kv_cache_bytes,
                             memory_budget_bytes: info.memory_budget_bytes,
@@ -569,6 +576,7 @@ async fn load_model(
     path: String,
     context_tokens: u32,
     threads: u32,
+    threads_batch: u32,
     memory_budget_mib: u64,
     state: State<'_, StudioState>,
 ) -> Result<ModelInfoView, String> {
@@ -588,6 +596,7 @@ async fn load_model(
             path: PathBuf::from(path),
             context_tokens,
             threads,
+            threads_batch,
             memory_budget_bytes,
             reply,
         })

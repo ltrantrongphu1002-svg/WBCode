@@ -82,9 +82,13 @@ enum Commands {
         #[arg(long, default_value_t = 0)]
         memory_budget_mib: u64,
 
-        /// CPU threads. Zero chooses available parallelism.
+        /// CPU threads used for token generation. Zero chooses available parallelism.
         #[arg(long, default_value_t = 0)]
         threads: u32,
+
+        /// CPU threads used for prompt/batch evaluation. Zero mirrors --threads.
+        #[arg(long, default_value_t = 0)]
+        threads_batch: u32,
 
         /// Warmup completions (0-5) before measured runs.
         #[arg(long, default_value_t = 1)]
@@ -132,9 +136,13 @@ enum Commands {
         #[arg(long, default_value_t = 0)]
         memory_budget_mib: u64,
 
-        /// CPU threads. Zero selects available parallelism.
+        /// CPU threads used for token generation. Zero selects available parallelism.
         #[arg(long, default_value_t = 0)]
         threads: u32,
+
+        /// CPU threads used for prompt/batch evaluation. Zero mirrors --threads.
+        #[arg(long, default_value_t = 0)]
+        threads_batch: u32,
 
         /// Sampling temperature. Set to zero for greedy decoding.
         #[arg(long, default_value_t = 0.7)]
@@ -194,9 +202,13 @@ enum Commands {
         #[arg(long, default_value_t = 0)]
         memory_budget_mib: u64,
 
-        /// CPU threads. Zero selects available parallelism.
+        /// CPU threads used for token generation. Zero selects available parallelism.
         #[arg(long, default_value_t = 0)]
         threads: u32,
+
+        /// CPU threads used for prompt/batch evaluation. Zero mirrors --threads.
+        #[arg(long, default_value_t = 0)]
+        threads_batch: u32,
 
         /// Sampling temperature. Set to zero for greedy decoding.
         #[arg(long, default_value_t = 0.2)]
@@ -356,6 +368,7 @@ struct BenchmarkReport {
     runtime_reserve_bytes: u64,
     memory_budget_bytes: u64,
     cpu_threads: u32,
+    cpu_threads_batch: u32,
     load_ms: f64,
     warmup_runs: u32,
     measured_runs: u32,
@@ -436,6 +449,7 @@ fn run() -> Result<()> {
             context_tokens,
             memory_budget_mib,
             threads,
+            threads_batch,
             warmup,
             runs,
             max_tokens,
@@ -447,6 +461,7 @@ fn run() -> Result<()> {
             runtime_options: RuntimeOptions {
                 context_tokens,
                 threads,
+                threads_batch,
                 memory_budget_bytes: memory_budget_mib
                     .checked_mul(MIB)
                     .context("memory budget in MiB is too large")?,
@@ -466,6 +481,7 @@ fn run() -> Result<()> {
             max_tokens,
             memory_budget_mib,
             threads,
+            threads_batch,
             temperature,
             top_k,
             top_p,
@@ -476,6 +492,7 @@ fn run() -> Result<()> {
             RuntimeOptions {
                 context_tokens,
                 threads,
+                threads_batch,
                 memory_budget_bytes: memory_budget_mib
                     .checked_mul(MIB)
                     .context("memory budget in MiB is too large")?,
@@ -501,6 +518,7 @@ fn run() -> Result<()> {
             context_tokens,
             memory_budget_mib,
             threads,
+            threads_batch,
             temperature,
             top_k,
             top_p,
@@ -517,6 +535,7 @@ fn run() -> Result<()> {
             RuntimeOptions {
                 context_tokens,
                 threads,
+                threads_batch,
                 memory_budget_bytes: memory_budget_mib
                     .checked_mul(MIB)
                     .context("memory budget in MiB is too large")?,
@@ -1312,7 +1331,7 @@ fn run_benchmark(options: BenchmarkOptions) -> Result<()> {
     let model_sha256 = sha256_file(&model_path)?;
     let (memory, memory_error) = initial_memory;
     let report = BenchmarkReport {
-        report_version: 1,
+        report_version: 2,
         model_path: model_path.display().to_string(),
         model_sha256,
         prompt_sha256,
@@ -1325,6 +1344,7 @@ fn run_benchmark(options: BenchmarkOptions) -> Result<()> {
         runtime_reserve_bytes: info.runtime_reserve_bytes,
         memory_budget_bytes: info.memory_budget_bytes,
         cpu_threads: info.cpu_threads,
+        cpu_threads_batch: info.cpu_threads_batch,
         load_ms: duration_ms(load_elapsed),
         warmup_runs,
         measured_runs,
@@ -1356,8 +1376,8 @@ fn run_benchmark(options: BenchmarkOptions) -> Result<()> {
             report.model_layers
         );
         println!(
-            "Context: {} / {} training tokens | CPU threads: {}",
-            report.context_tokens, report.trained_context_tokens, report.cpu_threads
+            "Context: {} / {} training tokens | CPU threads: {} generation / {} prompt batch",
+            report.context_tokens, report.trained_context_tokens, report.cpu_threads, report.cpu_threads_batch
         );
         println!(
             "Load: {:.2} ms | Estimated KV cache: {:.2} GiB",
@@ -1829,6 +1849,7 @@ mod tests {
             cli.command,
             Commands::Bench {
                 context_tokens: 0,
+                threads_batch: 0,
                 warmup: 1,
                 runs: 3,
                 max_tokens: 128,
@@ -1837,6 +1858,15 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn parses_distinct_prompt_batch_threads() {
+        let cli = Cli::try_parse_from([
+            "wb", "run", "--model", "model.gguf", "--prompt", "hello",
+            "--threads", "8", "--threads-batch", "3",
+        ]).expect("run command should accept separate prompt batch threads");
+        assert!(matches!(cli.command, Commands::Run { threads: 8, threads_batch: 3, .. }));
     }
 
     #[test]

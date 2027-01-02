@@ -25,8 +25,10 @@ const MIB: u64 = 1024 * 1024;
 pub struct RuntimeOptions {
     /// Context window in tokens.
     pub context_tokens: u32,
-    /// CPU threads. Zero selects the process available parallelism.
+    /// CPU threads used for token-by-token generation. Zero selects available parallelism.
     pub threads: u32,
+    /// CPU threads used for prompt/batch evaluation. Zero mirrors the resolved `threads` value.
+    pub threads_batch: u32,
     /// Cooperative process memory budget in bytes.
     pub memory_budget_bytes: u64,
     /// Optional user-supplied Jinja chat-template override.
@@ -34,7 +36,7 @@ pub struct RuntimeOptions {
 }
 
 impl RuntimeOptions {
-    fn validate(&self) -> Result<u32> {
+    fn validate(&self) -> Result<(u32, u32)> {
         ensure!(
             self.context_tokens == 0 || (128..=i32::MAX as u32).contains(&self.context_tokens),
             "context window must be auto (0) or between 128 and i32::MAX tokens"
@@ -54,7 +56,13 @@ impl RuntimeOptions {
             self.threads.min(i32::MAX as u32)
         };
         ensure!(threads > 0, "at least one CPU thread is required");
-        Ok(threads)
+        let threads_batch = if self.threads_batch == 0 {
+            threads
+        } else {
+            self.threads_batch.min(i32::MAX as u32)
+        };
+        ensure!(threads_batch > 0, "at least one batch-evaluation CPU thread is required");
+        Ok((threads, threads_batch))
     }
 }
 
@@ -132,6 +140,7 @@ pub struct LocalModel {
     model_path: PathBuf,
     options: RuntimeOptions,
     threads: u32,
+    threads_batch: u32,
     memory_estimate: MemoryEstimate,
 }
 
@@ -142,6 +151,8 @@ pub struct ModelInfo {
     pub path: PathBuf,
     /// Effective CPU inference threads.
     pub cpu_threads: u32,
+    /// Effective CPU threads used for prompt/batch evaluation.
+    pub cpu_threads_batch: u32,
     /// Model parameter count.
     pub parameters: u64,
     /// Embedding dimensions.
@@ -202,7 +213,7 @@ impl LocalModel {
     pub fn load(path: impl AsRef<Path>, options: RuntimeOptions) -> Result<Self> {
         let path = path.as_ref();
         let mut options = options;
-        let threads = options.validate()?;
+        let (threads, threads_batch) = options.validate()?;
         let file_metadata = std::fs::metadata(path)
             .with_context(|| format!("cannot read model file {}", path.display()))?;
         ensure!(file_metadata.is_file(), "model path is not a regular file");
@@ -249,6 +260,7 @@ impl LocalModel {
             model = %path.display(),
             context_tokens = options.context_tokens,
             threads,
+            threads_batch,
             memory_budget_mib = options.memory_budget_bytes / MIB,
             "loading GGUF model on CPU"
         );
@@ -362,6 +374,7 @@ impl LocalModel {
             model_path: path.to_path_buf(),
             options,
             threads,
+            threads_batch,
             memory_estimate,
         })
     }
@@ -371,6 +384,7 @@ impl LocalModel {
         ModelInfo {
             path: self.model_path.clone(),
             cpu_threads: self.threads,
+            cpu_threads_batch: self.threads_batch,
             parameters: self.model.n_params(),
             embedding_dimensions: self.model.n_embd(),
             layers: self.model.n_layer(),
@@ -468,7 +482,8 @@ impl LocalModel {
         let context_params = LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(self.options.context_tokens))
             .with_n_batch(self.options.context_tokens.min(512))
-            .with_n_threads(self.threads as i32);
+            .with_n_threads(self.threads as i32)
+            .with_n_threads_batch(self.threads_batch as i32);
         let context_started = Instant::now();
         let mut context = self
             .model
@@ -665,12 +680,21 @@ mod tests {
         let defaults = RuntimeOptions::default();
         assert_eq!(defaults.context_tokens, 0);
         assert_eq!(defaults.memory_budget_bytes, 0);
-        assert!(
-            defaults
-                .validate()
-                .expect("default options should validate")
-                > 0
-        );
+        let (threads, threads_batch) = defaults
+            .validate()
+            .expect("default options should validate");
+        assert!(threads > 0);
+        assert_eq!(threads_batch, threads);
+    }
+
+    #[test]
+    fn batch_threads_can_be_tuned_independently_from_decode_threads() {
+        let options = RuntimeOptions {
+            threads: 8,
+            threads_batch: 3,
+            ..RuntimeOptions::default()
+        };
+        assert_eq!(options.validate().expect("thread settings should validate"), (8, 3));
     }
 
     #[test]

@@ -72,6 +72,8 @@ test('WB Studio forwards the selected GGUF path to the single-model loader', asy
     parameters: 3_000_000_000,
     layers: 28,
     context_tokens: 2_048,
+    cpu_threads: 8,
+    cpu_threads_batch: 3,
     weight_bytes: 1_800_000_000,
   };
   const invoke = async (command, args) => {
@@ -92,6 +94,7 @@ test('WB Studio forwards the selected GGUF path to the single-model loader', asy
   assert.equal(calls[0].args.path, modelPath);
   assert.equal(calls[0].args.contextTokens, 0);
   assert.equal(calls[0].args.threads, 0);
+  assert.equal(calls[0].args.threadsBatch, 0);
   assert.equal(calls[0].args.memoryBudgetMib, 0);
-  assert.equal(elements.get('modelInfo').textContent.includes('parameters'), true);
+  assert.equal(elements.get('modelInfo').textContent.includes('8 gen / 3 batch'), true);
 });

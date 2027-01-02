@@ -60,7 +60,7 @@
 - [ ] Ghi baseline thật trong `docs/benchmarks.md` trên máy đích với đúng model GGUF; hiện **CHƯA KIỂM CHỨNG** vì chưa có model/GPU local.
 - [ ] Một inference thread sở hữu model và context lâu dài, request qua channel; không self-referential struct.
 - [ ] KV/prefix reuse; đưa static system policy và source prefix lên trước, role-specific/user suffix sau.
-- [ ] Tách threads và threads_batch; đo n_batch/n_ubatch, mmap, flash attention, KV types khi API hỗ trợ.
+- [~] Tách `--threads` (token generation) và `--threads-batch` (prompt/batch evaluation) trong runtime, CLI, WB Studio và benchmark JSON v2. `0` kế thừa số luồng generation để giữ nguyên mặc định. Chưa có GGUF/máy đích để đo hiệu năng thực; tối ưu `n_batch`/`n_ubatch`, mmap, flash attention và KV types vẫn đang chờ benchmark có kiểm soát.
 - [ ] GPU qua Cargo feature tùy chọn `cuda`/`metal`/`vulkan`, CPU vẫn mặc định; kiểm chứng theo OS/hardware.
 - [ ] Đếm token bằng tokenizer thật; luôn chừa output budget.
 - [ ] Ctrl-C cancellation; streaming có backpressure/bounded channel.
@@ -123,6 +123,7 @@
 - [ ] `wb doctor` gợi ý context/profile theo benchmark thật, không heuristic không đo.
 
 ## Lịch sử thay đổi
+- [~] Tách số luồng token generation và prompt/batch evaluation; CLI, WB Studio và benchmark JSON v2 ghi nhận cấu hình đã chọn. Chưa tuyên bố tăng tốc cho tới khi có benchmark GGUF trên máy đích.
 - [x] Full Phase 1 foundation quality gate #364 passed on `fbb35cb` (2027-01-02); no model-specific baseline is claimed.
 - [x] Windows x64 preview workflow and first-launch/checksum guide completed. Run #53314483660 built both executables, passed CLI smoke tests, and uploaded `WBCode-Windows-x64`; the package archive and all eight internal checksums were verified after download.
 - [x] Phase 0 CI validation: workflow #53136411011 on `999e973` passed all configured steps; real GGUF test remains unverified.

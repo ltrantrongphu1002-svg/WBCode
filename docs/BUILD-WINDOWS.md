@@ -25,7 +25,7 @@ This is a native Windows build from the current feature branch, not a signed ins
 2. Start `wb-studio.exe`.
 3. Open a local project folder.
 4. In the WB Assistant panel, enter the full path to one GGUF file, for example `D:\\Models\\your-model.gguf`.
-5. Keep context, CPU threads and RAM budget at `0` initially. Zero means automatic selection.
+5. Keep context, CPU threads, prompt batch threads and RAM budget at `0` initially. Zero means automatic selection.
 6. Select **Load local model · CPU**. Loading can take time and uses local RAM. Only one GGUF model is loaded.
 
 You can also use the CLI:

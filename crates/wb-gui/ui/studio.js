@@ -197,10 +197,11 @@ async function loadLocalModel(){
    path,
    contextTokens:Number($("modelContext").value)||0,
    threads:Number($("modelThreads").value)||0,
+   threadsBatch:Number($("modelThreadsBatch").value)||0,
    memoryBudgetMib:Number($("modelMemory").value)||0
   });
   state.model=info;
-  $("modelInfo").textContent=info.parameters.toLocaleString()+" parameters · "+info.layers+" layers · "+info.context_tokens+" tokens · weights "+formatBytes(info.weight_bytes);
+  $("modelInfo").textContent=info.parameters.toLocaleString()+" parameters · "+info.layers+" layers · "+info.context_tokens+" tokens · CPU "+info.cpu_threads+" gen / "+info.cpu_threads_batch+" batch · weights "+formatBytes(info.weight_bytes);
   $("modelPath").value=info.path;
   updateChatControls();status("Local model ready");toast("Loaded one local model");
  }catch(error){

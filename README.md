@@ -70,13 +70,15 @@ Run a repeatable local benchmark before tuning runtime options:
 cargo run --release --locked -p wb-cli -- bench \
   --model ./models/your-one-model.gguf \
   --context-tokens 0 \
+  --threads 0 \
+  --threads-batch 0 \
   --warmup 1 \
   --runs 3 \
   --max-tokens 128 \
   --json
 ```
 
-The report records the model SHA-256, model-load time, TTFT, prompt prefill throughput, decode throughput, peak process RSS, and selected context. This build is CPU-only, so GPU/VRAM fields are explicitly unavailable. The benchmark does not modify or quantize model weights. See [docs/benchmarks.md](docs/benchmarks.md) before comparing results.
+The report records the model SHA-256, model-load time, TTFT, prompt prefill throughput, decode throughput, peak process RSS, selected context, generation threads, and prompt/batch threads. `--threads-batch 0` mirrors `--threads`; explicit values let you measure prompt evaluation separately without assuming more threads are always faster. This build is CPU-only, so GPU/VRAM fields are explicitly unavailable. The benchmark does not modify or quantize model weights. See [docs/benchmarks.md](docs/benchmarks.md) before comparing results.
 
 
 ```sh
