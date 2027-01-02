@@ -28,15 +28,31 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install LLVM for bindgen
+      - name: Install LLVM 22 for MSVC 2026 bindgen
         shell: pwsh
         run: |
+          # windows-latest now ships MSVC 14.52, whose STL headers require Clang 22+.
+          # Reinstall explicitly: merely finding an existing libclang.dll does not
+          # prove that its version is new enough for the selected MSVC headers.
+          choco install llvm --version=22.1.8 --yes --no-progress --force
           $llvmBin = Join-Path $env:ProgramFiles "LLVM\bin"
-          if (-not (Test-Path (Join-Path $llvmBin "libclang.dll"))) {
-            choco install llvm --yes --no-progress
+          $libclang = Join-Path $llvmBin "libclang.dll"
+          $clang = Join-Path $llvmBin "clang.exe"
+          if (-not (Test-Path $libclang)) {
+            throw "LLVM 22 libclang.dll was not found at $libclang."
           }
-          if (-not (Test-Path (Join-Path $llvmBin "libclang.dll"))) {
-            throw "LLVM libclang.dll was not found after installation."
+          if (-not (Test-Path $clang)) {
+            throw "LLVM 22 clang.exe was not found at $clang."
+          }
+          $clangOutput = & $clang --version
+          $clangOutput | ForEach-Object { Write-Host $_ }
+          $versionLine = $clangOutput | Select-String -Pattern 'clang version\s+(\d+)'
+          if (-not $versionLine) {
+            throw "Could not determine the installed Clang major version."
+          }
+          $clangMajor = [int]$versionLine.Matches[0].Groups[1].Value
+          if ($clangMajor -lt 22) {
+            throw "Clang 22 or newer is required by MSVC 14.52; found Clang $clangMajor."
           }
           "LIBCLANG_PATH=$llvmBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append

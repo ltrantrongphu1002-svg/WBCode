@@ -3,7 +3,7 @@
 **Nhánh:** `feat/phase1-bench-runtime-tuning` (tạo từ Phase 0 CI-green head `999e973`)  
 **Điểm bắt đầu audit:** `9326efda32945d62b81940f9e03a42c7974e20d8`  
 **Main tại thời điểm audit:** `21e8ed92b7f601f66e80923b2942a0d41507a81a`  
-**Trạng thái tổng:** Phase 1 benchmark foundation đã qua full CI #364 tại `fbb35cb`. Đang chuẩn bị gói Windows x64 CLI + WB Studio để người dùng tải và chạy thử; native Windows build và inference với GGUF thật vẫn **CHƯA KIỂM CHỨNG** cho tới khi workflow Windows và model test hoàn tất.
+**Trạng thái tổng:** Phase 1 benchmark foundation đã qua full CI #364 tại `fbb35cb`. Windows preview đang được khắc phục native toolchain: runner MSVC 14.52 yêu cầu Clang 22+, trong khi workflow trước đã tái sử dụng libclang cũ; đã pin LLVM 22.1.8 và thêm kiểm tra version. Native Windows build và inference với GGUF thật vẫn **CHƯA KIỂM CHỨNG** cho tới khi workflow Windows và model test hoàn tất.
 
 > Ký hiệu: `[ ]` chưa làm; `[~]` đã có thay đổi trong branch nhưng chưa được xác nhận bởi full quality gate; `[x]` đã có bằng chứng kiểm thử phù hợp. Test unit không nạp GGUF không chứng minh inference thật hoạt động. Nếu thiếu model hoặc nền tảng kiểm thử, ghi **CHƯA KIỂM CHỨNG**.
 
@@ -117,12 +117,13 @@
 - [ ] `wb-eval`: task reproducible, test pass rate, patch validity, token/time/RAM.
 - [ ] CI Linux, Windows, macOS; platform matrix có lý do skip rõ ràng.
 - [ ] `cargo audit`, `cargo deny`; fuzz edit JSON parser và path normalization.
-- [~] Add a Windows x64 preview workflow to build `wb.exe` + `wb-studio.exe`, package a ZIP and generate SHA-256 checksums; native Windows build artifact is pending its first successful workflow run. No automatic model download.
+- [~] Windows x64 preview workflow builds `wb.exe` + `wb-studio.exe`, ZIP and SHA-256 checksums. First run #1 exposed an environment mismatch: Windows 2026 MSVC 14.52 requires Clang 22, but an existing older libclang was reused. Pin LLVM 22.1.8, verify its version before bindgen, and rerun; artifact remains pending.
+- [x] Fix WB Studio welcome-screen Open project action: it previously returned the `openDialog` function without invoking it when no project was open.
 - [ ] `wb doctor` gợi ý context/profile theo benchmark thật, không heuristic không đo.
 
 ## Lịch sử thay đổi
 - [x] Full Phase 1 foundation quality gate #364 passed on `fbb35cb` (2027-01-02); no model-specific baseline is claimed.
-- [~] Add Windows preview build workflow and first-launch/checksum guide; native runner result pending.
+- [~] Add Windows preview build workflow and first-launch/checksum guide; first native run exposed MSVC/Clang mismatch, now fixed by explicit LLVM 22.1.8 installation and a preflight version check.
 - [x] Phase 0 CI validation: workflow #53136411011 on `999e973` passed all configured steps; real GGUF test remains unverified.
 - [x] Audit bắt đầu trên PR #10 tại head `9326efd`; đọc README và ADR 0001–0006, xem xét các luồng inference, agent, project snapshot, CLI edit preview, workspace tools, search/skills và GUI worker.
 - [x] Commit mở đầu: `32269b6` thêm `AGENTS.md` và roadmap.
