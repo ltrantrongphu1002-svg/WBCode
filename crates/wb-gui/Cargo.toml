@@ -19,7 +19,7 @@ required-features = ["desktop"]
 
 [features]
 default = []
-desktop = ["dep:tauri", "dep:wb-orchestrator", "dep:wb-search"]
+desktop = ["dep:tauri", "dep:wb-orchestrator", "dep:wb-search", "dep:wb-skills", "dep:wb-tools", "dep:wb-llm"]
 
 [lints]
 workspace = true
@@ -28,10 +28,10 @@ workspace = true
 anyhow.workspace = true
 serde.workspace = true
 tauri = { version = "=2.13.1", default-features = false, features = ["wry"], optional = true }
-wb-skills = { path = "../wb-skills" }
-wb-tools = { path = "../wb-tools" }
+wb-skills = { path = "../wb-skills", optional = true }
+wb-tools = { path = "../wb-tools", optional = true }
 wb-orchestrator = { path = "../wb-orchestrator", optional = true }
-wb-llm = { path = "../wb-llm" }
+wb-llm = { path = "../wb-llm", optional = true }
 wb-search = { path = "../wb-search", optional = true }
 
 [build-dependencies]

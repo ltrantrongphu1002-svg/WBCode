@@ -346,6 +346,7 @@ struct BenchmarkReport {
     report_version: u32,
     model_path: String,
     model_sha256: String,
+    prompt_sha256: String,
     model_bytes: u64,
     model_parameters: u64,
     model_layers: i32,
@@ -363,6 +364,40 @@ struct BenchmarkReport {
     temperature: f32,
     machine: BenchmarkMachine,
     samples: Vec<BenchmarkSample>,
+}
+
+#[derive(Debug)]
+struct BenchmarkOptions {
+    model_path: PathBuf,
+    prompt: String,
+    runtime_options: RuntimeOptions,
+    warmup_runs: u32,
+    measured_runs: u32,
+    max_tokens: u32,
+    seed: u32,
+    json: bool,
+}
+
+impl BenchmarkOptions {
+    fn validate(&self) -> Result<()> {
+        anyhow::ensure!(
+            (0..=5).contains(&self.warmup_runs),
+            "warmup must be between 0 and 5"
+        );
+        anyhow::ensure!(
+            (1..=20).contains(&self.measured_runs),
+            "runs must be between 1 and 20"
+        );
+        anyhow::ensure!(
+            (1..=4_096).contains(&self.max_tokens),
+            "max-tokens must be between 1 and 4096"
+        );
+        anyhow::ensure!(
+            !self.prompt.trim().is_empty(),
+            "benchmark prompt must not be empty"
+        );
+        Ok(())
+    }
 }
 
 fn main() {
@@ -406,10 +441,10 @@ fn run() -> Result<()> {
             max_tokens,
             seed,
             json,
-        } => run_benchmark(
-            model,
+        } => run_benchmark(BenchmarkOptions {
+            model_path: model,
             prompt,
-            RuntimeOptions {
+            runtime_options: RuntimeOptions {
                 context_tokens,
                 threads,
                 memory_budget_bytes: memory_budget_mib
@@ -417,12 +452,12 @@ fn run() -> Result<()> {
                     .context("memory budget in MiB is too large")?,
                 chat_template: load_chat_template(chat_template)?,
             },
-            warmup,
-            runs,
+            warmup_runs: warmup,
+            measured_runs: runs,
             max_tokens,
             seed,
             json,
-        ),
+        }),
         Commands::Run {
             model,
             prompt,
@@ -1206,33 +1241,20 @@ fn confirm_apply() -> Result<bool> {
     Ok(read > 0 && answer.trim() == "APPLY")
 }
 
-fn run_benchmark(
-    model_path: PathBuf,
-    prompt: String,
-    runtime_options: RuntimeOptions,
-    warmup_runs: u32,
-    measured_runs: u32,
-    max_tokens: u32,
-    seed: u32,
-    json: bool,
-) -> Result<()> {
-    anyhow::ensure!(
-        (0..=5).contains(&warmup_runs),
-        "warmup must be between 0 and 5"
-    );
-    anyhow::ensure!(
-        (1..=20).contains(&measured_runs),
-        "runs must be between 1 and 20"
-    );
-    anyhow::ensure!(
-        (1..=4_096).contains(&max_tokens),
-        "max-tokens must be between 1 and 4096"
-    );
-    anyhow::ensure!(
-        !prompt.trim().is_empty(),
-        "benchmark prompt must not be empty"
-    );
+fn run_benchmark(options: BenchmarkOptions) -> Result<()> {
+    options.validate()?;
+    let BenchmarkOptions {
+        model_path,
+        prompt,
+        runtime_options,
+        warmup_runs,
+        measured_runs,
+        max_tokens,
+        seed,
+        json,
+    } = options;
 
+    let prompt_sha256 = sha256_bytes(prompt.as_bytes());
     let initial_memory = collect_memory_snapshot();
     let operating_system = System::name().unwrap_or_else(|_| std::env::consts::OS.to_owned());
     let logical_cpu_count = std::thread::available_parallelism().ok().map(usize::from);
@@ -1293,6 +1315,7 @@ fn run_benchmark(
         report_version: 1,
         model_path: model_path.display().to_string(),
         model_sha256,
+        prompt_sha256,
         model_bytes: model_metadata.len(),
         model_parameters: info.parameters,
         model_layers: info.layers,
@@ -1393,6 +1416,10 @@ fn encode_hex(bytes: impl IntoIterator<Item = u8>) -> String {
     output
 }
 
+fn sha256_bytes(bytes: &[u8]) -> String {
+    encode_hex(Sha256::digest(bytes).iter().copied())
+}
+
 fn duration_ms(duration: std::time::Duration) -> f64 {
     duration.as_secs_f64() * 1_000.0
 }
@@ -1465,9 +1492,8 @@ mod terminal_tests {
 
     #[test]
     fn sha256_hex_encoder_matches_the_standard_abc_vector() {
-        let digest = Sha256::digest(b"abc");
         assert_eq!(
-            encode_hex(digest.iter().copied()),
+            sha256_bytes(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     }
@@ -1890,5 +1916,52 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    fn valid_benchmark_options() -> BenchmarkOptions {
+        BenchmarkOptions {
+            model_path: PathBuf::from("model.gguf"),
+            prompt: "benchmark prompt".to_owned(),
+            runtime_options: RuntimeOptions::default(),
+            warmup_runs: 1,
+            measured_runs: 3,
+            max_tokens: 128,
+            seed: 42,
+            json: false,
+        }
+    }
+
+    #[test]
+    fn benchmark_options_accept_documented_defaults() {
+        assert!(valid_benchmark_options().validate().is_ok());
+    }
+
+    #[test]
+    fn benchmark_options_reject_out_of_range_run_counts_and_token_limits() {
+        let mut options = valid_benchmark_options();
+        options.warmup_runs = 6;
+        assert!(options.validate().is_err());
+
+        options = valid_benchmark_options();
+        options.measured_runs = 0;
+        assert!(options.validate().is_err());
+
+        options = valid_benchmark_options();
+        options.measured_runs = 21;
+        assert!(options.validate().is_err());
+
+        options = valid_benchmark_options();
+        options.max_tokens = 0;
+        assert!(options.validate().is_err());
+
+        options.max_tokens = 4_097;
+        assert!(options.validate().is_err());
+    }
+
+    #[test]
+    fn benchmark_options_reject_empty_prompts() {
+        let mut options = valid_benchmark_options();
+        options.prompt = " \n\t ".to_owned();
+        assert!(options.validate().is_err());
     }
 }

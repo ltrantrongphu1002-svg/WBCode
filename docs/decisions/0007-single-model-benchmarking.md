@@ -11,8 +11,8 @@ The project must optimize one user-supplied GGUF on the actual target machine. T
 ## Decision
 
 - Add `wb bench --model FILE` with deterministic greedy sampling, configurable warmups/runs/context/threads, and machine-readable JSON.
-- Record SHA-256 of the exact model file, file size, model dimensions, selected context, memory projection, CPU thread count, OS/architecture, and initial RAM snapshot.
-- Record model load time separately from generation. Per generation record context creation, TTFT, prompt prefill tokens/s, decode tokens/s, and peak process RSS.
+- Record SHA-256 of the exact model file and prompt, file size, model dimensions, selected context, memory projection, CPU thread count, OS/architecture, and initial RAM snapshot. The prompt itself is not stored in the report.
+- Record model load time separately from generation. Per generation record context creation, TTFT, prompt prefill tokens/s, decode tokens/s, and the highest process RSS sample observed. This sampled metric is not an OS-provided exact high-water mark.
 - TTFT starts at request entry and ends when the first output token is sampled. Prefill throughput measures prompt-token evaluation only. Decode throughput covers the decode loop after prefill. These metrics are not interchangeable with the legacy aggregate `tokens_per_second`.
 - The current runtime is CPU-only; `peak_vram_bytes` is explicitly `null`, not estimated or fabricated.
 - Hashing occurs after timed runs so reading a multi-GiB model for SHA-256 does not prewarm the model file before load/inference measurements.

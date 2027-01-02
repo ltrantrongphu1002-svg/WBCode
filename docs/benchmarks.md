@@ -17,7 +17,7 @@ cargo run --release --locked -p wb-cli -- bench \
   --json > docs/benchmarks-local.json
 ```
 
-The benchmark keeps the same one model loaded for warmups and measured runs. It uses greedy sampling (`temperature = 0`) and a fixed coding prompt. The model SHA-256 is calculated after timed runs to avoid warming the model file before the load measurement.
+The benchmark keeps the same one model loaded for warmups and measured runs. It uses greedy sampling (`temperature = 0`) and a fixed coding prompt. The model SHA-256 is calculated after timed runs to avoid warming the model file before the load measurement. JSON also records a SHA-256 fingerprint of the exact prompt (without storing prompt text), so results with different prompts are not compared as the same workload.
 
 ## Baseline results
 
@@ -35,11 +35,11 @@ The benchmark keeps the same one model loaded for warmups and measured runs. It 
 | TTFT | CHƯA KIỂM CHỨNG |
 | Prefill tokens/s | CHƯA KIỂM CHỨNG |
 | Decode tokens/s | CHƯA KIỂM CHỨNG |
-| Peak RSS / VRAM | CHƯA KIỂM CHỨNG |
+| Highest sampled RSS / VRAM | CHƯA KIỂM CHỨNG |
 
 ## Comparison rules
 
-For before/after results, keep the model SHA-256, prompt, context, seed, max output tokens, OS, and machine identical. Keep warmup and measured-run counts identical. Report each sample rather than only a best-case result. Do not compare a CPU-only build's missing VRAM metric as zero. Do not claim an improvement until the same workload has been measured before and after the change.
+For before/after results, keep the model SHA-256, prompt, context, seed, max output tokens, OS, and machine identical. Keep warmup and measured-run counts identical. Report each sample rather than only a best-case result. Do not compare a CPU-only build's missing VRAM metric as zero. `peak_rss_bytes` is the maximum RSS observed at the runtime's sampling points (after context allocation, after prefill, and every eight decode tokens); it is not an OS-provided exact process high-water mark. Do not claim an improvement until the same workload has been measured before and after the change.
 
 ## Current limitation
 

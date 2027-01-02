@@ -54,8 +54,9 @@
 
 ## Phase 1 — Hiệu năng có số đo (chỉ bắt đầu khi Phase 0 xanh)
 
-- [~] Thêm `wb bench` với model SHA-256, load time, TTFT, prefill/decode tok/s, peak RSS, context, CPU/RAM metadata và JSON output; CI chỉ xác nhận compile/test/CLI, chưa chạy trên GGUF thật.
-- [~] Clippy build phát hiện `sha2 0.11.3` digest dùng `hybrid-array`, không implement `LowerHex`; đã thay bằng encoder hex lowercase tường minh và thêm test vector SHA-256 chuẩn cho `abc`; chờ CI lặp lại.
+- [~] Thêm `wb bench` với model + prompt SHA-256, load time, TTFT, prefill/decode tok/s, highest sampled RSS, context, CPU/RAM metadata và JSON output; CI chỉ xác nhận compile/test/CLI, chưa chạy trên GGUF thật.
+- [x] Clippy build phát hiện `sha2 0.11.3` digest dùng `hybrid-array`, không implement `LowerHex`; đã thay bằng encoder hex lowercase tường minh và thêm test vector SHA-256 chuẩn cho `abc`.
+- [~] CI #53139384049 chạy fmt + single-model check thành công nhưng Clippy chặn `run_benchmark` vì 8 tham số; gom cấu hình benchmark vào `BenchmarkOptions`, thêm validation tests và chuyển dependency GUI-only thành optional để tránh cảnh báo dependency không dùng khi desktop feature tắt; chờ full CI xác nhận.
 - [ ] Ghi baseline thật trong `docs/benchmarks.md` trên máy đích với đúng model GGUF; hiện **CHƯA KIỂM CHỨNG** vì chưa có model/GPU local.
 - [ ] Một inference thread sở hữu model và context lâu dài, request qua channel; không self-referential struct.
 - [ ] KV/prefix reuse; đưa static system policy và source prefix lên trước, role-specific/user suffix sau.
