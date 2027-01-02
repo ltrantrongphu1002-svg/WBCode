@@ -73,13 +73,16 @@ jobs:
           node --check crates/wb-gui/ui/studio.js
           node --test crates/wb-gui/ui/studio.test.mjs
 
-      - name: Build CLI executable
-        run: cargo build --locked --release -p wb-cli
+      # llama-cpp-sys-4 v0.9.0's static Windows archive leaves private
+      # cpp-httplib references unresolved in downstream MSVC links. Its
+      # supported shared mode links that dependency inside llama-common.dll.
+      # The build script copies all runtime DLLs into target/release.
+      - name: Build Windows native runtime and executables
         shell: pwsh
-
-      - name: Build WB Studio desktop executable
-        run: cargo build --locked --release -p wb-gui --features desktop --bin wb-studio
-        shell: pwsh
+        run: |
+          $env:LLAMA_BUILD_SHARED_LIBS = "1"
+          cargo build --locked --release -p wb-cli
+          cargo build --locked --release -p wb-gui --features desktop --bin wb-studio
 
       - name: Smoke-test CLI executable
         run: .\target\release\wb.exe --help
@@ -96,6 +99,14 @@ jobs:
           if (-not (Test-Path $studio)) { throw "wb-studio.exe was not produced." }
           Copy-Item $cli (Join-Path $packageRoot "wb.exe")
           Copy-Item $studio (Join-Path $packageRoot "wb-studio.exe")
+          $nativeDlls = @(Get-ChildItem -Path (Join-Path $env:GITHUB_WORKSPACE "target\release") -Filter "*.dll" -File)
+          if ($nativeDlls.Count -eq 0) {
+            throw "Shared llama.cpp runtime DLLs were not copied to target/release."
+          }
+          foreach ($dll in $nativeDlls) {
+            Copy-Item $dll.FullName (Join-Path $packageRoot $dll.Name)
+          }
+          Write-Host "Packaged $($nativeDlls.Count) native runtime DLL(s)."
           Copy-Item (Join-Path $env:GITHUB_WORKSPACE "docs\BUILD-WINDOWS.md") (Join-Path $packageRoot "README-FIRST.txt")
           $lines = Get-ChildItem -Path $packageRoot -File | ForEach-Object {
             $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()

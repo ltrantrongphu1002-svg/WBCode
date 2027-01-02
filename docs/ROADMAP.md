@@ -117,14 +117,14 @@
 - [ ] `wb-eval`: task reproducible, test pass rate, patch validity, token/time/RAM.
 - [ ] CI Linux, Windows, macOS; platform matrix có lý do skip rõ ràng.
 - [ ] `cargo audit`, `cargo deny`; fuzz edit JSON parser và path normalization.
-- [~] Windows x64 preview workflow builds `wb.exe` + `wb-studio.exe`, ZIP and SHA-256 checksums. First run #1 exposed an environment mismatch: Windows 2026 MSVC 14.52 requires Clang 22, but an existing older libclang was reused. Pin LLVM 22.1.8, verify its version before bindgen, and rerun; artifact remains pending.
+- [~] Windows x64 preview workflow builds `wb.exe` + `wb-studio.exe`, ZIP and SHA-256 checksums. Run #1 exposed MSVC 14.52 / Clang mismatch; fixed by pinning LLVM 22.1.8. Run #2 passed bindgen and C++ compilation but exposed 16 unresolved `cpp-httplib` symbols when statically linking `llama-common` with MSVC. Windows preview now opts into the crate's shared-library build mode and packages all generated runtime DLLs beside both executables; awaiting native re-test.
 - [x] Fix WB Studio welcome-screen Open project action: it previously returned the `openDialog` function without invoking it when no project was open.
 - [~] Add Node regression tests for the welcome dialog action and GGUF path forwarding; run these in both Linux quality CI and Windows preview CI.
 - [ ] `wb doctor` gợi ý context/profile theo benchmark thật, không heuristic không đo.
 
 ## Lịch sử thay đổi
 - [x] Full Phase 1 foundation quality gate #364 passed on `fbb35cb` (2027-01-02); no model-specific baseline is claimed.
-- [~] Add Windows preview build workflow and first-launch/checksum guide; first native run exposed MSVC/Clang mismatch, now fixed by explicit LLVM 22.1.8 installation and a preflight version check.
+- [~] Add Windows preview build workflow and first-launch/checksum guide; LLVM 22.1.8 bindgen preflight passes. Static MSVC link exposed missing private cpp-httplib symbols, so Windows now builds and packages llama.cpp shared DLLs for a new verification run.
 - [x] Phase 0 CI validation: workflow #53136411011 on `999e973` passed all configured steps; real GGUF test remains unverified.
 - [x] Audit bắt đầu trên PR #10 tại head `9326efd`; đọc README và ADR 0001–0006, xem xét các luồng inference, agent, project snapshot, CLI edit preview, workspace tools, search/skills và GUI worker.
 - [x] Commit mở đầu: `32269b6` thêm `AGENTS.md` và roadmap.

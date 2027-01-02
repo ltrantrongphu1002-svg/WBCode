@@ -6,9 +6,10 @@ The Windows x64 preview archive contains:
 
 - `wb-studio.exe`: WB Studio desktop workspace.
 - `wb.exe`: command-line tools.
-- `SHA256SUMS.txt`: SHA-256 checksums for the packaged files.
+- The native llama.cpp / GGML runtime DLLs required by both executables.
+- `SHA256SUMS.txt`: SHA-256 checksums for every packaged file.
 
-This is a native Windows build from the current feature branch, not a signed installer. The preview workflow stores the ZIP as a GitHub Actions artifact for 14 days.
+This is a native Windows build from the current feature branch, not a signed installer. The Windows preview uses llama.cpp shared runtime libraries so its MSVC link does not drop the private cpp-httplib dependency; the required DLLs are placed beside the executables in the ZIP. The preview workflow stores the ZIP as a GitHub Actions artifact for 14 days.
 
 ## First launch
 
@@ -32,7 +33,7 @@ You can also use the CLI:
 - Windows x64.
 - Microsoft Edge WebView2 Runtime. Windows 11 usually includes it; install the Evergreen Runtime from Microsoft's official WebView2 page if WB Studio cannot create its window.
 - A GGUF model file that you obtained separately and are licensed to use. No model is bundled, downloaded, quantized or modified by WB Code.
-- CPU inference only in this preview. CUDA/Metal/Vulkan are not enabled.
+- CPU inference only in this preview. CUDA/Metal/Vulkan are not enabled. Keep all packaged `.dll` files beside the `.exe` files; do not separate or delete them.
 - Keep enough free RAM for the model weights, KV cache, runtime allocations and the operating system. Automatic memory checks are cooperative estimates, not hard OS-enforced limits.
 - The build is unsigned. Windows SmartScreen may show an unfamiliar-app warning. Verify `SHA256SUMS.txt` and only run a build from the intended repository/workflow.
 - The Terminal panel is informational only; this preview does not execute shell commands. AI edits are still a reviewed workflow and do not run builds or tests automatically.
