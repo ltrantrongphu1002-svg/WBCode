@@ -11,6 +11,14 @@ The Windows x64 preview archive contains:
 
 This is a native Windows build from the current feature branch, not a signed installer. The Windows preview uses llama.cpp shared runtime libraries so its MSVC link does not drop the private cpp-httplib dependency; the required DLLs are placed beside the executables in the ZIP. The preview workflow stores the ZIP as a GitHub Actions artifact for 14 days.
 
+## Latest verified build
+
+- Branch: `feat/phase1-bench-runtime-tuning`
+- Commit: [`9a8e24f`](https://github.com/ltrantrongphu1002/WBCode/commit/9a8e24faa2cab4a4f8cfdd68df6fa40a6438f982)
+- Windows x64 build, CLI smoke test, packaging, checksums and artifact upload: [workflow run #53314483660](https://github.com/ltrantrongphu1002-svg/WBCode/actions/runs/53314483660) — passed.
+- Full Linux quality checks: [workflow run #53314483667](https://github.com/ltrantrongphu1002-svg/WBCode/actions/runs/53314483667) — passed.
+- The uploaded artifact was downloaded and its ZIP integrity plus all eight packaged SHA-256 entries were verified. Real GGUF inference remains unverified because no model was supplied.
+
 ## First launch
 
 1. Extract `WBCode-Windows-x64.zip` to a normal folder you own (do not run directly inside the ZIP).

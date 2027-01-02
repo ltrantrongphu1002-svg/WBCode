@@ -43,7 +43,7 @@ The foundation and local inference slice provide a Cargo workspace, validated co
 - Rust stable **1.95 or newer** (the current `sysinfo` dependency sets the workspace minimum).
 - Cargo.
 - A C/C++17 toolchain, clang/libclang, CMake, and Ninja for building the llama.cpp backend.
-- Windows, macOS, and Linux are intended targets. The current native inference CI validates Linux; Windows/macOS runtime builds are still pending.
+- Windows, macOS, and Linux are intended targets. Linux quality CI and the native Windows x64 preview build (`wb.exe` + `wb-studio.exe`) pass on this feature branch; macOS runtime build and real GGUF inference remain unverified.
 
 Install Rust using [rustup](https://rustup.rs/).
 
@@ -188,10 +188,10 @@ Build and run the desktop app:
 cargo run --release -p wb-gui --features desktop --bin wb-studio
 ```
 
-On Linux, install the Tauri/WebKitGTK development packages as documented by Tauri before building. Windows and macOS desktop builds still need their own CI validation. The current editor is a lightweight source-text editor rather than Monaco; syntax-language services, debugger/terminal process runner, integrated Git operations, AI patch previews in the GUI, and remaining agent workflow controls are still being developed. The Terminal panel is informational only and does not execute shell commands in this preview.
+On Linux, install the Tauri/WebKitGTK development packages as documented by Tauri before building. The Windows x64 desktop preview build has passed CI; the macOS desktop build still needs its own CI validation. The current editor is a lightweight source-text editor rather than Monaco; syntax-language services, debugger/terminal process runner, integrated Git operations, AI patch previews in the GUI, and remaining agent workflow controls are still being developed. The Terminal panel is informational only and does not execute shell commands in this preview.
 ## Windows preview package
 
-The feature branch includes a GitHub Actions workflow that builds native Windows x64 versions of `wb.exe` and `wb-studio.exe`, then packages them with checksums. Download the `WBCode-Windows-x64` artifact from a successful **Windows preview build** run. This is an unsigned preview ZIP, not an installer; see [docs/BUILD-WINDOWS.md](docs/BUILD-WINDOWS.md). It requires a separate user-supplied GGUF model and does not download model weights.
+The feature branch includes a GitHub Actions workflow that builds native Windows x64 versions of `wb.exe` and `wb-studio.exe`, then packages them with checksums. The first fully successful build is [run #53314483660](https://github.com/ltrantrongphu1002-svg/WBCode/actions/runs/53314483660) on commit `9a8e24f`; Linux quality checks also passed in [run #53314483667](https://github.com/ltrantrongphu1002-svg/WBCode/actions/runs/53314483667). Download the `WBCode-Windows-x64` artifact from a successful **Windows preview build** run. This is an unsigned preview ZIP, not an installer; see [docs/BUILD-WINDOWS.md](docs/BUILD-WINDOWS.md). It requires a separate user-supplied GGUF model and does not download model weights.
 
 ## Configuration
 
@@ -264,7 +264,7 @@ The repository commits `Cargo.lock` so local builds and CI use the same resolved
 - Inference is CPU-only in this phase; CUDA, Metal, Vulkan and RPC backends are not enabled.
 - The memory guard is cooperative and does not enforce a hard RSS ceiling. Auto mode reserves 1 GiB for the OS, but actual native allocations can still spike between RSS samples.
 - No model is bundled or downloaded automatically; users supply one licensed GGUF file.
-- The Windows x64 preview build is being added in this branch; its first native Windows build must pass before the package is considered available. macOS native inference builds remain unvalidated.
+- The Windows x64 preview build is validated in CI and packaged as a 14-day GitHub Actions artifact. macOS native inference builds remain unvalidated, and real GGUF inference is still unverified without a test model.
 - Model-generated edits are opt-in through `wb code --edit`; patch anchors must be visible and unique, path-level secret protections are enforced by `wb-tools`, and the CLI requires the exact `APPLY` confirmation. Multi-file application is sequential and is not an all-or-nothing transaction.
 - Rust AST indexing currently covers Rust declarations only; other languages remain in the source snapshot without language-specific AST parsing.
 - Shell/process execution, automated test/diagnostic loops, integrated MCP/browser actions, syntax-aware editor services, GUI patch-review UX, and TUI remain future work.

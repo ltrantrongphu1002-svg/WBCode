@@ -3,7 +3,7 @@
 **Nhánh:** `feat/phase1-bench-runtime-tuning` (tạo từ Phase 0 CI-green head `999e973`)  
 **Điểm bắt đầu audit:** `9326efda32945d62b81940f9e03a42c7974e20d8`  
 **Main tại thời điểm audit:** `21e8ed92b7f601f66e80923b2942a0d41507a81a`  
-**Trạng thái tổng:** Phase 1 benchmark foundation đã qua full CI #364 tại `fbb35cb`. Windows preview đang được khắc phục native toolchain: runner MSVC 14.52 yêu cầu Clang 22+, trong khi workflow trước đã tái sử dụng libclang cũ; đã pin LLVM 22.1.8 và thêm kiểm tra version. Native Windows build và inference với GGUF thật vẫn **CHƯA KIỂM CHỨNG** cho tới khi workflow Windows và model test hoàn tất.
+**Trạng thái tổng:** Phase 1 benchmark foundation đã qua full CI #364 tại `fbb35cb`. Windows x64 preview đã build và đóng gói thành công tại commit `9a8e24f`, workflow #53314483660; Linux quality gate cũng pass tại workflow #53314483667. Native Windows build/CLI smoke test và 8 checksum trong gói đã được xác nhận. Inference với GGUF thật vẫn **CHƯA KIỂM CHỨNG** vì chưa có model thử nghiệm.
 
 > Ký hiệu: `[ ]` chưa làm; `[~]` đã có thay đổi trong branch nhưng chưa được xác nhận bởi full quality gate; `[x]` đã có bằng chứng kiểm thử phù hợp. Test unit không nạp GGUF không chứng minh inference thật hoạt động. Nếu thiếu model hoặc nền tảng kiểm thử, ghi **CHƯA KIỂM CHỨNG**.
 
@@ -117,14 +117,14 @@
 - [ ] `wb-eval`: task reproducible, test pass rate, patch validity, token/time/RAM.
 - [ ] CI Linux, Windows, macOS; platform matrix có lý do skip rõ ràng.
 - [ ] `cargo audit`, `cargo deny`; fuzz edit JSON parser và path normalization.
-- [~] Windows x64 preview workflow builds `wb.exe` + `wb-studio.exe`, ZIP and SHA-256 checksums. LLVM 22.1.8 resolved the MSVC 14.52 bindgen issue. Shared llama.cpp libraries resolved the previous static `cpp-httplib` link errors, and the CLI built; the next Windows step failed because Tauri requires `crates/wb-gui/icons/icon.ico`. Added a Windows ICO resource based on the existing tracked 128×128 app logo and an explicit ICO validation step; awaiting re-test.
+- [x] Windows x64 preview workflow builds `wb.exe` + `wb-studio.exe`, ZIP and SHA-256 checksums. LLVM 22.1.8 resolved the MSVC 14.52 bindgen issue; shared llama.cpp libraries resolved the static `cpp-httplib` linker issue; the existing logo was converted to the required ICO resource. Workflow #53314483660 passed all steps, including native build, CLI smoke test, packaging and artifact upload. The downloaded package ZIP passed integrity validation and all eight packaged SHA-256 checks passed. Real GGUF inference remains **CHƯA KIỂM CHỨNG**.
 - [x] Fix WB Studio welcome-screen Open project action: it previously returned the `openDialog` function without invoking it when no project was open.
-- [~] Add Node regression tests for the welcome dialog action and GGUF path forwarding; run these in both Linux quality CI and Windows preview CI.
+- [x] Node regression tests for the welcome dialog action and GGUF path forwarding pass in both Linux quality CI #53314483667 and Windows preview CI #53314483660.
 - [ ] `wb doctor` gợi ý context/profile theo benchmark thật, không heuristic không đo.
 
 ## Lịch sử thay đổi
 - [x] Full Phase 1 foundation quality gate #364 passed on `fbb35cb` (2027-01-02); no model-specific baseline is claimed.
-- [~] Add Windows preview build workflow and first-launch/checksum guide; LLVM 22.1.8 and shared llama.cpp linking are in place. The CLI now builds, but Tauri exposed the missing ICO resource required by Windows; the existing logo is converted into the required icon asset and checked before native compilation.
+- [x] Windows x64 preview workflow and first-launch/checksum guide completed. Run #53314483660 built both executables, passed CLI smoke tests, and uploaded `WBCode-Windows-x64`; the package archive and all eight internal checksums were verified after download.
 - [x] Phase 0 CI validation: workflow #53136411011 on `999e973` passed all configured steps; real GGUF test remains unverified.
 - [x] Audit bắt đầu trên PR #10 tại head `9326efd`; đọc README và ADR 0001–0006, xem xét các luồng inference, agent, project snapshot, CLI edit preview, workspace tools, search/skills và GUI worker.
 - [x] Commit mở đầu: `32269b6` thêm `AGENTS.md` và roadmap.
