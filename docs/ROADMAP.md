@@ -119,6 +119,7 @@
 - [ ] `cargo audit`, `cargo deny`; fuzz edit JSON parser và path normalization.
 - [~] Windows x64 preview workflow builds `wb.exe` + `wb-studio.exe`, ZIP and SHA-256 checksums. First run #1 exposed an environment mismatch: Windows 2026 MSVC 14.52 requires Clang 22, but an existing older libclang was reused. Pin LLVM 22.1.8, verify its version before bindgen, and rerun; artifact remains pending.
 - [x] Fix WB Studio welcome-screen Open project action: it previously returned the `openDialog` function without invoking it when no project was open.
+- [~] Add Node regression tests for the welcome dialog action and GGUF path forwarding; run these in both Linux quality CI and Windows preview CI.
 - [ ] `wb doctor` gợi ý context/profile theo benchmark thật, không heuristic không đo.
 
 ## Lịch sử thay đổi

@@ -54,6 +54,7 @@ jobs:
         run: |
           node --check crates/wb-gui/ui/studio.js
           python3 -m json.tool crates/wb-gui/tauri.conf.json >/dev/null
+          node --test crates/wb-gui/ui/studio.test.mjs
 
       - name: Run workspace tests
         run: cargo test --locked --workspace

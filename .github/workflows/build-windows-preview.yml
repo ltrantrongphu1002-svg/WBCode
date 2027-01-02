@@ -67,6 +67,12 @@ jobs:
         run: cargo metadata --locked --format-version 1 | Out-Null
         shell: pwsh
 
+      - name: Test Studio frontend behavior
+        shell: pwsh
+        run: |
+          node --check crates/wb-gui/ui/studio.js
+          node --test crates/wb-gui/ui/studio.test.mjs
+
       - name: Build CLI executable
         run: cargo build --locked --release -p wb-cli
         shell: pwsh
