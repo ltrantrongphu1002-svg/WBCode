@@ -4,7 +4,7 @@
 
 The Windows x64 preview archive contains:
 
-- `wb-studio.exe`: WB Studio desktop workspace.
+- `wb-studio.exe`: WB Studio desktop workspace (with the Windows app icon derived from the existing WB Code logo).
 - `wb.exe`: command-line tools.
 - The native llama.cpp / GGML runtime DLLs required by both executables.
 - `SHA256SUMS.txt`: SHA-256 checksums for every packaged file.
